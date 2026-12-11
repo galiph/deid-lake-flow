@@ -1,0 +1,75 @@
+// Typed client for the FastAPI backend (server/main.py)
+
+export type JobStatus = "running" | "done" | "failed" | "stopped";
+export interface Progress { done: number; total: number; pct: number; text: string }
+export interface Job {
+  name: string; step: string; label: string; params: Record<string, any>; status: JobStatus; started: number | null;
+  duration: number; progress: Progress | null; result: string | null; error: string | null; log?: string;
+}
+export interface Field { key: string; label: string; type: "text" | "int" | "float" | "select" | "textarea" | "bool" | "table";
+  default?: any; options?: string[]; help?: string; placeholder?: string; rows?: number; required?: boolean }
+export interface StageSpec { label: string; group: string; icon: string; blurb: string; hidden: boolean; spark: boolean; snowflake: boolean; fields: Field[] }
+export interface Config {
+  path: string; home: string; work_dir: string; lake_dir: string; runs_dir: string; python: string; raw: string; scope: Record<string, string[]>;
+  check: { name: string; value: string; exists: boolean | null }[];
+  license: { path: string; present: boolean; keys: string[] }; connection: { path: string; names: string[] }; shift: { path: string; present: boolean };
+  stages: Record<string, StageSpec>; groups: { key: string; label: string; stages: string[] }[];
+}
+export interface System { host: string; cpus: number; cpu_pct: number; ram_used_gb: number; ram_total_gb: number }
+
+export interface TableRef { database: string; schema: string; table: string }
+/** one column name of the review, over all the tables it is in (review.catalog in the core) */
+export interface Item {
+  column: string; status: "review" | "auto"; decision: string; by: string; proposed: string; reason: string; source: string;
+  comment: string; type: string; distinct: number; distinct_floor: boolean; tables: number[]; gold_tables: number[];
+  approved_tables: number[]; approved: string | null; approved_as: Record<string, string>; now_as: Record<string, string | null>;
+  proposals: Record<string, string>; evidence: string[]; outliers: number[]; policy: string[]; conflict: boolean; issues: string[];
+  related: number; suggest: { llm?: { entity: string; confidence: number; reason: string }; learned?: { entity: string; p: number }; gold?: { entity: string; tables: number; mixed?: boolean } };
+}
+export interface Items { tables: TableRef[]; items: Item[]; waiting: [string, string][]; entities: string[]; empty?: boolean;
+  policy: { columns: number; found: number; problem: string } | null }
+export interface DetailTable extends TableRef {
+  data_type: string; null_pct: string; distinct: string; status: string; proposed: string; reason: string; evidence: string;
+  now: string | null; from: string; rows: number | null; rare: [string, number][]; looks: [string, number][]; example: string;
+  sample: [string, number][]; policy: string; tail_n: number; outliers: { values: [string, string][] } | any;
+}
+export interface Detail {
+  head: [string, number][]; tail: [string, number][]; shapes: [string, number][]; longest: [string, number, number, string][];
+  tail_tables: [number, number]; longest_tables: [number, number]; scope: [number, number]; tables: DetailTable[];
+  related: any;
+}
+export interface TableRow {
+  id: number | null; name: string; database: string; schema: string; table: string; rows: number | null; columns: number | null;
+  approved: number; left: number | null; undecided: number | null; free_text: string[]; map: string; map_differs: string[];
+  deid: string; deid_rows: number | null; finished: string; state: string; job: string | null; result: any;
+}
+export interface Tables { tables: TableRow[]; made: string; license_found: boolean; shift: boolean }
+
+async function req<T>(method: string, url: string, body?: any): Promise<T> {
+  const r = await fetch(url, { method, headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body) });
+  if (!r.ok) {
+    let msg = `${r.status} ${r.statusText}`;
+    try { const j = await r.json(); msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch { /* not JSON */ }
+    throw new Error(msg);
+  }
+  return r.headers.get("content-type")?.includes("json") ? r.json() : (r.text() as any);
+}
+
+export const api = {
+  system: () => req<System>("GET", "/api/system"),
+  config: () => req<Config>("GET", "/api/config"),
+  saveConfig: (text: string) => req<Config>("PUT", "/api/config/raw", { text }),
+  saveLicense: (text: string) => req<{ ok: boolean }>("PUT", "/api/config/license", { text }),
+  saveConnection: (values: Record<string, string>) => req<{ names: string[] }>("PUT", "/api/config/connection", { values }),
+  saveShift: (days: number, seconds: number, replace: boolean) => req<{ ok: boolean }>("PUT", "/api/config/shift", { days, seconds, replace }),
+  jobs: () => req<Job[]>("GET", "/api/jobs"),
+  job: (name: string) => req<Job>("GET", `/api/jobs/${encodeURIComponent(name)}`),
+  stop: (name: string) => req<Job>("POST", `/api/jobs/${encodeURIComponent(name)}/stop`),
+  start: (stage: string, params: Record<string, any>) => req<Job>("POST", `/api/stages/${stage}/start`, { params }),
+  items: () => req<Items>("GET", "/api/review/items"),
+  detail: (column: string, scope: string) => req<Detail>("GET", `/api/review/detail?column=${encodeURIComponent(column)}&scope=${encodeURIComponent(scope)}`),
+  act: (body: Record<string, any>) => req<{ message: string }>("POST", "/api/review/action", body),
+  tables: () => req<Tables>("GET", "/api/tables"),
+  runTable: (table: string) => req<Job>("POST", "/api/tables/run", { table }),
+};

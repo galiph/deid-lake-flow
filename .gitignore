@@ -1,0 +1,46 @@
+# This repository is public: never commit data, profiles, review files, maps, logs, results, credentials,
+# the date shift or local settings. Everything the app makes lives in the app home (this folder, DEIDLAKE_HOME, /data).
+
+# local settings and secrets
+config.yaml
+config.yaml.bak
+/secrets/
+*.env
+!/connection.example.env
+.env*
+*license*.json
+*licence*.json
+!/license.example.json
+shift*.json
+*.key
+*.pem
+*.p8
+
+# data and results
+/work/
+/lake/
+/runs/
+*.parquet
+*.csv
+*.tsv
+*.xlsx
+*.jsonl
+*.duckdb
+*.log
+*.zip
+
+# python / tools
+__pycache__/
+*.pyc
+.venv/
+.vscode/
+.idea/
+.DS_Store
+
+# web app: built by run.sh (bun, else npm) or the Docker image; tools/pack.sh makes a bundle with it for a machine
+# without internet. Not in git: the built bundle and the lock file are generated text that is not scanned by hand.
+web/node_modules/
+web/dist/
+web/package-lock.json
+web/bun.lock
+*.tar.gz

@@ -1,0 +1,9 @@
+label: Check
+icon: "✓"
+order: 10
+fields:
+  - {key: table, label: "table (MY_DB.MY_SCHEMA.MY_TABLE; empty = every mapped table)", type: table, default: ""}
+blurb: >
+  The map against the profile of the real data, before deid. BLOCK: the map says not PHI but the values say
+  otherwise, or a column is missing from the map; deid does not run while a BLOCK is open. WARN: worth a look.
+  Names, counts and value shapes only.

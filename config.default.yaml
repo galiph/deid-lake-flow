@@ -1,0 +1,23 @@
+# deid-lake-flow settings for a new machine. Written to the app home (DEIDLAKE_HOME; /data in Docker) on the first
+# start; edit it there or on the Config page. Paths: relative = relative to the app home. ${DEIDLAKE_HOME} works in
+# any value.
+#
+# The app home holds names, counts and value samples of the real data (work/) and the deidentified tables (lake/):
+# keep it on the machine that holds the data. Nothing is sent anywhere; the model runs on this machine.
+
+work_dir: work                  # catalog/, profile/, mapping/ (review files, decisions, maps), board/ (table results)
+lake_dir: lake                  # the deidentified tables: <schema>/data/deid_tables/<table>.parquet
+runs_dir: runs                  # one folder per job: job.json, log.txt, exit_code
+python: ""                      # "" = the app's own Python; else the one with Spark NLP for Healthcare
+license: secrets/license.json   # Spark NLP for Healthcare licence JSON: upload it on the Config page
+connection: secrets/connection.env   # Snowflake settings, SNOWFLAKE_ACCOUNT=... per line: set them on the Config page
+shift: secrets/shift.json       # the date shift (days, seconds): saved once on the Config page, never shown
+
+# the tables to work on (Discover, Profile, Classify, Deid); {} = everything visible. For example:
+#   scope:
+#     MY_DB.MY_SCHEMA: [MY_TABLE, MY_PREFIX_*]     # [] = every table of the schema
+scope: {}
+
+spark:
+  driver_memory: ""             # "" = half of this machine's memory; or 64G
+  params: {}                    # more Spark settings, e.g. spark.local.dir: /mnt/tmp

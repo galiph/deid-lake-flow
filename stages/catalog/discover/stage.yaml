@@ -1,0 +1,11 @@
+label: Discover
+icon: "⌕"
+order: 10
+snowflake: true
+fields:
+  - {key: databases, label: "databases (comma separated, empty = every one the role sees)", type: text, default: ""}
+  - {key: scope, label: "tables (empty = config.yaml scope)", type: textarea, rows: 4, default: "",
+     placeholder: "MY_DB.MY_SCHEMA: [MY_TABLE, MY_PREFIX_*]", help: "YAML: schema -> tables (* = wildcard, [] = every table)"}
+blurb: >
+  Which databases, schemas, tables and columns exist (Snowflake INFORMATION_SCHEMA: metadata only, no table data).
+  Writes work/catalog/tables.parquet and columns.parquet.

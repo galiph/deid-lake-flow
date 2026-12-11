@@ -1,0 +1,88 @@
+"""Load config.yaml, resolve its paths, and hand them to the core modules.
+
+Everything the app keeps lives in one folder, the app home: DEIDLAKE_HOME (default: the app folder itself; /data in
+Docker). It holds config.yaml (written from config.default.yaml on the first start), work/ (catalog, profiles, the review
+files, maps, check results: names, counts and value samples of the real data, so the home must stay on the machine that
+holds the data), lake/ (the deidentified tables), runs/ (one folder per job), secrets/ (licence, Snowflake settings, the
+date shift).
+
+The core modules (deidlake/core, the logic of the original tool) read their folders from the environment; apply()
+sets it from the config before any of them is imported.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+from pathlib import Path
+
+import yaml
+
+APP_DIR = Path(__file__).resolve().parents[1]
+HOME = Path(os.environ.get("DEIDLAKE_HOME") or APP_DIR).expanduser().resolve()
+os.environ["DEIDLAKE_HOME"] = str(HOME)                       # ${DEIDLAKE_HOME} in config values, and for the jobs
+DEFAULT_CONFIG = Path(os.environ.get("DEIDLAKE_CONFIG") or HOME / "config.yaml")
+TEMPLATE = APP_DIR / "config.default.yaml"
+CORE = APP_DIR / "deidlake" / "core"
+
+PATHS = {"work_dir": "work", "lake_dir": "lake", "runs_dir": "runs", "license": "secrets/license.json",
+         "connection": "secrets/connection.env", "shift": "secrets/shift.json"}
+
+
+def _expand(v):
+    if isinstance(v, str):
+        return os.path.expandvars(v)
+    if isinstance(v, dict):
+        return {k: _expand(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_expand(x) for x in v]
+    return v
+
+
+def _home_path(v, default: str) -> str:
+    p = Path(os.path.expanduser(str(v or default)))
+    return str(p if p.is_absolute() else HOME / p)
+
+
+def load(path: str | Path = DEFAULT_CONFIG) -> dict:
+    path = Path(path)
+    if not path.exists() and TEMPLATE.exists() and path == DEFAULT_CONFIG:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(TEMPLATE, path)                                # first start on a new machine
+    cfg = _expand(yaml.safe_load(path.read_text()) or {})
+    cfg["_path"] = str(path.resolve())
+    cfg["_home"] = str(HOME)
+    for k, d in PATHS.items():
+        cfg[k] = _home_path(cfg.get(k), d)
+    cfg["python"] = str(cfg.get("python") or sys.executable)
+    cfg.setdefault("spark", {})
+    cfg.setdefault("scope", {})
+    cfg.setdefault("defaults", {})
+    return cfg
+
+
+def apply(cfg: dict) -> None:
+    """the core modules' folders from the config (call before importing deidlake.core modules), and core on sys.path:
+    the core modules import each other by their flat names (import review), as in the original tool"""
+    os.environ["DEID_LAKE_HOME"] = cfg["_home"]
+    os.environ["DEID_LAKE_WORK"] = cfg["work_dir"]
+    os.environ["DEID_LAKE_OUT"] = cfg["lake_dir"]
+    os.environ["DEID_LAKE_SHIFT"] = cfg["shift"]
+    os.environ["DEID_LAKE_CONNECTION"] = cfg["connection"]
+    if str(CORE) not in sys.path:
+        sys.path.insert(0, str(CORE))
+
+
+def check(cfg: dict) -> list[dict]:
+    """the paths of the config and whether they exist (exists None: made when needed)"""
+    out = []
+    for k in PATHS:
+        p = Path(cfg[k])
+        out.append({"name": k, "value": str(p), "exists": p.exists() if k in ("license", "connection", "shift") else (p.exists() or None)})
+    return out
+
+
+def scope(cfg: dict) -> dict | None:
+    """the tables to work on, from config.yaml scope: {"MY_DB.MY_SCHEMA": ["MY_TABLE", "MY_PREFIX_*"]} (None: everything)"""
+    s = cfg.get("scope") or {}
+    return {k: list(v or []) for k, v in s.items()} or None

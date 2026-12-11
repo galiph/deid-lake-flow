@@ -1,0 +1,10 @@
+# conda env create -f environment.yml && conda activate deid-lake-flow
+# then Spark NLP for Healthcare with your licence (README: "Install without Docker"), and ./run.sh
+name: deid-lake-flow
+channels: [conda-forge]
+dependencies:
+  - python=3.10
+  - openjdk=11                  # Spark
+  - pip
+  - pip:
+      - -r requirements.txt

@@ -1,0 +1,9 @@
+label: Verify
+icon: "⚖"
+order: 30
+snowflake: true
+fields:
+  - {key: table, label: "table (MY_DB.MY_SCHEMA.MY_TABLE; empty = every mapped table)", type: table, default: ""}
+blurb: >
+  After deid: row counts against the source, a scan of the not-PHI columns for values that still look like PHI, and
+  the joins between tables (the share of keys found in the other table must not fall in the lake).

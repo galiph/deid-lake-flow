@@ -1,0 +1,278 @@
+"""deid-lake-flow API + web app (FastAPI). One process serves the built React app (web/dist) and the JSON API under /api.
+
+    python -m server --port 8765
+
+Every request reads config.yaml again, so config edits show up without a restart. Jobs run as separate processes
+(deidlake/jobs.py), so restarting this server never stops a running job. Nothing here talks to a service outside this
+machine except the Snowflake steps (jobs), which read the source tables.
+"""
+from __future__ import annotations
+
+import json
+import os
+import socket
+import sys
+import time
+from pathlib import Path
+
+import psutil
+from fastapi import Body, FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+
+APP_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(APP_DIR))
+from deidlake import config as C  # noqa: E402
+from deidlake import jobs as J  # noqa: E402
+
+C.apply(C.load())                                         # the core modules' folders; core on sys.path
+import stages as S  # noqa: E402
+
+from . import jobinfo as JI  # noqa: E402
+from . import reviewapi as RV  # noqa: E402
+
+app = FastAPI(title="deid-lake-flow", docs_url="/api/docs", openapi_url="/api/openapi.json")
+CONFIG = os.environ.get("DEIDLAKE_CONFIG", str(C.DEFAULT_CONFIG))
+WEB = APP_DIR / "web" / "dist"
+
+
+def cfg() -> dict:
+    try:
+        c = C.load(CONFIG)
+    except Exception as e:                                       # noqa: BLE001
+        raise HTTPException(500, f"cannot read the config {CONFIG}: {e}")
+    C.apply(c)
+    return c
+
+
+def bad(e: Exception, code: int = 400):
+    raise HTTPException(code, str(e))
+
+
+# ---------------------------------------------------------------- machine / config
+
+@app.get("/api/system")
+def system():
+    vm = psutil.virtual_memory()
+    return {"host": socket.gethostname(), "cpus": os.cpu_count(), "cpu_pct": psutil.cpu_percent(None),
+            "ram_used_gb": round((vm.total - vm.available) / 2**30, 1), "ram_total_gb": round(vm.total / 2**30, 1),
+            "time": time.time()}
+
+
+def _secret_names(path: Path) -> list[str]:
+    """the names in a KEY=value file, never the values"""
+    if not path.exists():
+        return []
+    return [l.split("=", 1)[0].removeprefix("export ").strip() for l in path.read_text().splitlines()
+            if "=" in l and not l.lstrip().startswith("#")]
+
+
+@app.get("/api/config")
+def get_config():
+    c = cfg()
+    lic = Path(c["license"])
+    lic_keys = sorted(k for k, v in json.loads(lic.read_text()).items() if v) if lic.exists() else []
+    return {"path": c["_path"], "home": c["_home"], "work_dir": c["work_dir"], "lake_dir": c["lake_dir"],
+            "runs_dir": c["runs_dir"], "python": c["python"], "check": C.check(c), "scope": c.get("scope") or {},
+            "license": {"path": str(lic), "present": lic.exists(), "keys": lic_keys},
+            "connection": {"path": c["connection"], "names": _secret_names(Path(c["connection"]))},
+            "shift": {"path": c["shift"], "present": Path(c["shift"]).exists()},
+            "raw": Path(c["_path"]).read_text(), **S.public()}
+
+
+@app.put("/api/config/raw")
+def put_config(body: dict = Body(...)):
+    """{text}: config.yaml as a whole; checked first (YAML, a mapping), the old one kept as config.yaml.bak"""
+    import yaml
+    text = str(body.get("text") or "")
+    try:
+        if not isinstance(yaml.safe_load(text) or {}, dict):
+            raise ValueError("config.yaml must be a mapping")
+    except yaml.YAMLError as e:
+        bad(ValueError(f"not YAML: {e}"))
+    p = Path(cfg()["_path"])
+    p.with_suffix(".yaml.bak").write_text(p.read_text())
+    p.write_text(text)
+    return get_config()
+
+
+def _write_secret(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, 0o700)
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(text)
+
+
+@app.put("/api/config/license")
+def put_license(body: dict = Body(...)):
+    """{text}: the Spark NLP for Healthcare licence JSON; stored in secrets/ (mode 600), never sent back"""
+    try:
+        keys = json.loads(str(body.get("text") or ""))
+    except ValueError:
+        bad(ValueError("the licence must be a JSON file"))
+    if not isinstance(keys, dict) or not keys.get("SECRET") or not keys.get("SPARK_NLP_LICENSE"):
+        bad(ValueError("the licence JSON needs SECRET and SPARK_NLP_LICENSE"))
+    _write_secret(Path(cfg()["license"]), json.dumps(keys))
+    return {"ok": True}
+
+
+@app.put("/api/config/connection")
+def put_connection(body: dict = Body(...)):
+    """{values: {ACCOUNT: ..., USER: ...}}: the Snowflake settings, written to secrets/connection.env (mode 600).
+    An empty value keeps the one already saved; values are never sent back."""
+    p = Path(cfg()["connection"])
+    old = {}
+    if p.exists():
+        for l in p.read_text().splitlines():
+            if "=" in l and not l.lstrip().startswith("#"):
+                k, v = l.split("=", 1)
+                old[k.removeprefix("export ").strip()] = v
+    for k, v in (body.get("values") or {}).items():
+        k = "SNOWFLAKE_" + str(k).upper().removeprefix("SNOWFLAKE_")
+        if not k.replace("_", "").isalnum():
+            bad(ValueError(f"bad setting name {k}"))
+        if str(v).strip():
+            old[k] = str(v).strip()
+    _write_secret(p, "".join(f"{k}={v}\n" for k, v in old.items()))
+    return {"names": list(old)}
+
+
+@app.put("/api/config/shift")
+def put_shift(body: dict = Body(...)):
+    """{days, seconds, replace}: the date shift, saved once (secrets/shift.json, mode 600), never sent back"""
+    cfg()
+    import deid
+    try:
+        Path(deid.SHIFT_FILE).parent.mkdir(parents=True, exist_ok=True)
+        deid.set_shift(int(body["days"]), int(body["seconds"]), replace=bool(body.get("replace")), path=deid.SHIFT_FILE)
+    except (KeyError, TypeError, ValueError) as e:
+        bad(ValueError(str(e)))
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- jobs
+
+@app.get("/api/jobs")
+def list_jobs(step: str | None = None, limit: int = 200):
+    return JI.all_summaries(cfg(), step, limit)
+
+
+@app.get("/api/jobs/{name}")
+def get_job(name: str, lines: int = Query(400, le=5000)):
+    c = cfg()
+    try:
+        return JI.summary(c, JI.job_dir(c, name), deep=True, lines=lines)
+    except FileNotFoundError as e:
+        bad(e, 404)
+
+
+@app.get("/api/jobs/{name}/log", response_class=PlainTextResponse)
+def get_log(name: str):
+    c = cfg()
+    try:
+        p = JI.job_dir(c, name) / "log.txt"
+    except FileNotFoundError as e:
+        bad(e, 404)
+    return p.read_text(errors="replace").replace("\r", "\n") if p.exists() else ""
+
+
+@app.post("/api/jobs/{name}/stop")
+def stop_job(name: str):
+    c = cfg()
+    try:
+        job = JI.job_dir(c, name)
+    except FileNotFoundError as e:
+        bad(e, 404)
+    J.stop(job)
+    return JI.summary(c, job)
+
+
+@app.post("/api/stages/{stage}/start")
+def start_stage(stage: str, body: dict = Body(...)):
+    """{params: {...}}: start a stage's job"""
+    c = cfg()
+    try:
+        params, label = S.build(c, stage, body.get("params") or {})
+    except (ValueError, KeyError) as e:
+        bad(e)
+    busy = J.running(c, stage)
+    if busy and not (S.spec(stage) or {}).get("parallel"):
+        bad(ValueError(f"{stage} is running already ({busy[0].name}): wait for it or stop it"), 409)
+    return JI.summary(c, J.start(c, stage, params, body.get("label") or label))
+
+
+# ---------------------------------------------------------------- review page
+
+@app.get("/api/review/items")
+def review_items():
+    try:
+        return RV.items(cfg()["work_dir"])
+    except (OSError, ValueError) as e:
+        bad(e)
+
+
+@app.get("/api/review/detail")
+def review_detail(column: str, scope: str = ""):
+    try:
+        return RV.detail(cfg()["work_dir"], column, scope)
+    except (OSError, ValueError) as e:
+        bad(e)
+
+
+@app.post("/api/review/action")
+def review_action(body: dict = Body(...)):
+    """{action: decide | decide_table | decide_tables | decide_proposals | old_approvals | approve | build_map, ...}"""
+    try:
+        return {"message": RV.decide(cfg()["work_dir"], body)}
+    except (OSError, ValueError, KeyError) as e:
+        bad(e)
+
+
+# ---------------------------------------------------------------- tables page
+
+def _running_tables(c: dict) -> dict[str, str]:
+    return {(J.info(j).get("params") or {}).get("table", ""): j.name for j in J.running(c, "run_table")}
+
+
+@app.get("/api/tables")
+def tables_page():
+    c = cfg()
+    from deidlake import tables as T
+    try:
+        d = T.data(c["work_dir"], _running_tables(c))
+    except (OSError, ValueError) as e:
+        bad(e)
+    import deid
+    d.update(license_found=Path(c["license"]).exists(), shift=Path(deid.SHIFT_FILE).exists())
+    return d
+
+
+@app.post("/api/tables/run")
+def tables_run(body: dict = Body(...)):
+    """{table}: map -> check -> deid -> verify of one table, as a run_table job; one table at a time"""
+    c = cfg()
+    name = str(body.get("table") or "").strip()
+    if name.count(".") < 2:
+        bad(ValueError("table: MY_DB.MY_SCHEMA.MY_TABLE"))
+    busy = J.running(c, "run_table")
+    if busy:
+        bad(ValueError(f"{J.info(busy[0])['params'].get('table')} is running: one table at a time (stop it first)"), 409)
+    return JI.summary(c, J.start(c, "run_table", {"table": name}, f"run table {name}"))
+
+
+# ---------------------------------------------------------------- the web app
+
+if (WEB / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=WEB / "assets"), name="assets")
+
+
+@app.get("/{path:path}", include_in_schema=False)
+def spa(path: str):
+    if path.startswith("api/"):
+        raise HTTPException(404, "no such API")
+    f = WEB / path
+    if path and f.is_file() and WEB in f.resolve().parents:
+        return FileResponse(f)
+    if (WEB / "index.html").exists():
+        return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-store"})
+    return PlainTextResponse("the web app is not built: cd web && bun install && bun run build (or ./run.sh)", 503)

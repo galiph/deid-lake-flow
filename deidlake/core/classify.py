@@ -1,0 +1,376 @@
+# Copied from the original flat tool by tools/sync_core.py (patched there): edit the original and sync,
+# or note the change in tools/sync_core.py, so that a later sync keeps it.
+"""
+Propose a deid entity for every profiled column. Run profile() first.
+
+Usage in a notebook:
+    from classify import classify
+    rows = classify()
+
+Three steps, no language model:
+  A. name rule       (rules.py)
+  B. value evidence  (the statistics from profiler.py), helped by the column comment
+  C. consistency     (the same column name must get the same entity in every table)
+A column is "auto" when the evidence is clear, otherwise "review" (a person decides).
+An unknown column is never silently treated as "not PHI".
+
+Output: <work_dir>/mapping/mapping_review.csv, one row per column. It holds names and
+        numbers only, no data values.
+"""
+
+import csv
+import glob
+import json
+import os
+import re
+from collections import Counter, defaultdict
+
+import pyarrow.parquet as pq
+
+from discover import WORK_DIR, selector
+from rules import comment_hint, is_body_site, is_unit_name, name_rule
+
+MIN_SHARE = 0.95       # share of the non-null values that must match a pattern
+MIN_VALUES = 20        # fewer non-null values than this: the statistics are not trusted
+LOW_CARD = 50          # at most this many distinct values = a code list
+HIGH_CARD = 1000       # a number column with more distinct values may be an identifier
+UNIQUE = 0.9           # distinct / non-null above this = almost unique
+CODE_LEN = 12          # a code is at most this long and has no space
+FREE_TEXT_LEN = 50     # average length from which a text column with spaces is free text
+DATE_FAMILY = ("date", "timestamp")
+LONG_VALUE = 100       # a value this long among short ones: a sentence or a report
+BODY_SHARE = 0.8       # this share of the common values names a place on the body = not a place of care
+PERSON = ("name", "first_name", "middle_name", "last_name")
+REPEATS = 1000         # a "name" value used this often on average may be a category, not a person
+FLAG_VALUES = {"0", "1", "yes", "no", "y", "n", "true", "false", "unknown", "unk", "n/a", "na", "none", "not applicable", ""}
+WEAK = ("phone", "zip")    # patterns that plain numbers also match: only used to support the name
+FIELDS = ["database", "schema", "table", "column", "data_type", "scanned", "null_pct", "distinct",
+          "proposed", "confidence", "status", "source", "reason", "comment", "evidence"]
+# what the profile saw of a column: "values", "masked" (every value hidden: ***** , or one stand-in
+# value in every row, see one_value), "empty" (no value at all), or "unknown" (the profile query failed).
+# A copy of the data that is not the real one can hide or leave out values: a decision on a masked or
+# empty column rests on the name only. Many nulls or empty strings are not a sign of hiding.
+MASK = re.compile(r"\s*([*#]{2,}|[xX]{3,}|\*+ ?[A-Za-z ]+ ?\*+|\[?(masked|redacted|removed|hidden)\]?)\s*", re.I)
+MASK_SHARE = 0.95      # this share of the values masked = the column is masked
+
+
+def _share(r, stat):
+    return (r.get(stat) or 0) / r["non_null"] if r["non_null"] else 0.0
+
+
+# value shapes (letters -> A, digits -> 9) that are dates, whatever the separator or the order:
+# 9999-99-99, 9999/99/99, 99/99/9999, each with an optional time ("9999/99/99 99:99:99", "99/99/9999, 99:99:99")
+_DATE = r"(9999[-/]99[-/]99|99[-/]99[-/]9999)"
+_TIME = r"99:99(:99)?(\.9+)?( ?AA)?"
+SHAPE_KINDS = (("timestamp", re.compile(f"{_DATE}[ ,A]+{_TIME}")), ("date", re.compile(_DATE)), ("time", re.compile(_TIME)))
+
+
+def _date_shares(r):
+    """Share of the values that are a date, a timestamp or a time of day."""
+    if not r.get("shapes"):    # no shapes: use the counters (they only know 9999-99-99)
+        return {k: _share(r, f"n_{k}") for k in ("date", "timestamp", "time")}
+    found = Counter()
+    for shape, n in _shapes(r):
+        for kind, pattern in SHAPE_KINDS:
+            if shape and pattern.fullmatch(shape):
+                found[kind] += n
+                break
+    return {k: min(1.0, found[k] / r["non_null"]) for k in ("date", "timestamp", "time")}
+
+
+def _shapes(r):
+    return json.loads(r.get("shapes") or "[]")
+
+
+def one_value(r):
+    """
+    The stand-in this copy put in every row instead of the real value, or None: a number column (or
+    text of digits) that is 0 everywhere, or a date / timestamp column with one and the same date
+    everywhere. Nulls and empty strings do not count.
+    """
+    r = _without_empty(r)
+    if (r.get("non_null") or 0) < MIN_VALUES or r.get("distinct") != 1:
+        return None
+    top = [(v, n) for v, n in json.loads(r.get("top") or "[]") if v is not None and str(v).strip()]
+    if not top:
+        return None
+    value, dtype = str(top[0][0]).strip(), r.get("data_type") or ""
+    if dtype in ("NUMBER", "FLOAT", "TEXT") and re.fullmatch(r"0+(\.0+)?", value):
+        return "0"
+    if dtype == "DATE" or dtype.startswith("TIMESTAMP"):
+        return value
+    return None
+
+
+def evidence(r):
+    """What the profile saw of the column: "values", "masked", "empty" or "unknown" (see MASK, one_value)."""
+    if r.get("non_null") is None:
+        return "unknown"
+    r = _without_empty(r)
+    if not r["non_null"]:
+        return "empty"
+    if one_value(r) is not None:
+        return "masked"
+    masked = sum(n for v, n in json.loads(r.get("top") or "[]") if v is not None and MASK.fullmatch(str(v)))
+    return "masked" if masked >= MASK_SHARE * r["non_null"] else "values"
+
+
+def _without_empty(r):
+    """Empty strings are not null in the database; count them as null so they do not dilute the shares."""
+    empty = sum(n for shape, n in _shapes(r) if shape is not None and not shape.strip())
+    return dict(r, non_null=max(0, r["non_null"] - empty)) if empty else r
+
+
+# "Last, First" with an optional middle part, after runs of equal characters are collapsed (Aaaa -> Aa)
+_PERSON = re.compile(r"(Aa|A)([- ](Aa|A))?, (Aa|A)( (Aa|A)\.?)*")
+
+
+def _person_share(r):
+    """Share of the common values that are written like "Last, First"."""
+    counts = [(re.sub(r"(.)\1+", r"\1", shape), n) for shape, n in _shapes(r) if shape and shape.strip()]
+    total = sum(n for _, n in counts)
+    return sum(n for shape, n in counts if _PERSON.fullmatch(shape)) / total if total else 0.0
+
+
+US_STATES = set("""AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND
+OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY PR GU VI""".split()) | {s.strip() for s in """ALABAMA, ALASKA, ARIZONA,
+ARKANSAS, CALIFORNIA, COLORADO, CONNECTICUT, DELAWARE, DISTRICT OF COLUMBIA, FLORIDA, GEORGIA, HAWAII, IDAHO, ILLINOIS,
+INDIANA, IOWA, KANSAS, KENTUCKY, LOUISIANA, MAINE, MARYLAND, MASSACHUSETTS, MICHIGAN, MINNESOTA, MISSISSIPPI, MISSOURI,
+MONTANA, NEBRASKA, NEVADA, NEW HAMPSHIRE, NEW JERSEY, NEW MEXICO, NEW YORK, NORTH CAROLINA, NORTH DAKOTA, OHIO, OKLAHOMA,
+OREGON, PENNSYLVANIA, RHODE ISLAND, SOUTH CAROLINA, SOUTH DAKOTA, TENNESSEE, TEXAS, UTAH, VERMONT, VIRGINIA, WASHINGTON,
+WEST VIRGINIA, WISCONSIN, WYOMING, PUERTO RICO""".replace("\n", " ").split(",")}
+
+
+def _state_share(r):
+    """Share of the most frequent values (empty ones left out) that are US states."""
+    counts = [(str(v).strip().upper(), n) for v, n in json.loads(r.get("top") or "[]") if v is not None and str(v).strip()]
+    total = sum(n for _, n in counts)
+    return sum(n for v, n in counts if v in US_STATES) / total if total else 0.0
+
+
+def value_evidence(r):
+    """What the type and the values say on their own: (entity, reason) or (None, "")."""
+    dtype = r["data_type"]
+    if dtype == "DATE":
+        return "date", "type DATE"
+    if dtype.startswith("TIMESTAMP"):
+        return "timestamp", f"type {dtype}"
+    if dtype != "TEXT" or r["non_null"] < MIN_VALUES:
+        return None, ""
+    shares = _date_shares(r)
+    d, t = shares["date"], shares["timestamp"]
+    if d + t >= MIN_SHARE:
+        return ("timestamp" if t >= d else "date"), f"{d + t:.0%} of values are dates"
+    if shares["time"] >= MIN_SHARE:
+        return "time", f"{shares['time']:.0%} of values are times of day, with no date"
+    for det, entity in (("email", "email"), ("ssn", "id")):
+        if _share(r, f"n_{det}") >= MIN_SHARE:
+            return entity, f"{_share(r, f'n_{det}'):.0%} of values look like {det}"
+    if _share(r, "n_rtf") >= 0.5:
+        return "free_text", f"{_share(r, 'n_rtf'):.0%} of values are RTF"
+    if r["len_avg"] >= FREE_TEXT_LEN and _share(r, "n_space") >= 0.5:
+        return "free_text", f"long text, {r['len_avg']:.0f} characters on average"
+    return None, ""
+
+
+def decide(r, comment=""):
+    """One profile row (and its column comment) -> (proposed, confidence, status, source, reason)."""
+    if r.get("non_null") is None:    # the profile query of this column failed: a person decides
+        name, _ = name_rule(r["column"])
+        return name, 0.3, "review", "unknown", "could not be profiled (the query failed)"
+    if evidence(r) == "masked":    # hidden on purpose in this copy, so PHI; the values cannot tell which entity
+        name, why_name = name_rule(r["column"])
+        stand_in, dtype = one_value(r), r.get("data_type") or ""
+        hidden = ("every value is masked in this copy of the data (hidden on purpose, so PHI)" if stand_in is None
+                  else f"every value is {stand_in} in this copy of the data (a stand-in for the real value, so PHI)")
+        if name:
+            return name, 0.8, "auto", "masked", f"{why_name}; {hidden}"
+        if stand_in is not None and (dtype == "DATE" or dtype.startswith("TIMESTAMP")):    # the real dates are to be shifted
+            return ("date" if dtype == "DATE" else "timestamp"), 0.8, "auto", "masked", f"type {dtype}; {hidden}"
+        return "masked", 0.6, "review", "masked", f"{hidden}: choose the entity"
+    r = _without_empty(r)
+    name, why_name = name_rule(r["column"])
+    value, why_value = value_evidence(r)
+    if name == "state":    # STATE in a name is more often a workflow state than a US state: the values decide
+        share = _state_share(r)
+        if share >= 0.8:
+            return "state", 0.95, "auto", "name+value", f"{why_name}; {share:.0%} of the common values are US states"
+        name, why_name = "", ""
+    dtype, nn, distinct = r["data_type"], r["non_null"], r.get("distinct")
+    if name == "masked" and dtype in ("NUMBER", "FLOAT"):    # a number cannot be masked: it is the code of the place or group
+        name, why_name = "id", f"{why_name}, and the values are numbers: the code of it"
+
+    if value == "time":    # nothing to shift; a person confirms when the name promised a date
+        return "", 0.7, "review" if name else "auto", "value", f"{why_name}, but {why_value}" if name else why_value
+    if value:
+        if name in ("", value) or (name in DATE_FAMILY and value in DATE_FAMILY):
+            both = bool(name)
+            return (value, 0.95 if both else 0.9, "auto", "name+value" if both else "value",
+                    f"{why_name}; {why_value}" if both else why_value)
+        return name, 0.5, "review", "conflict", f"{why_name}, but {why_value}"
+    if name in DATE_FAMILY and nn:
+        return name, 0.5, "review", "conflict", f"{why_name}, but the values are not dates (deid would skip them)"
+    if name in WEAK and nn >= MIN_VALUES and _share(r, f"n_{name}") >= MIN_SHARE:
+        return name, 0.95, "auto", "name+value", f"{why_name}; {_share(r, f'n_{name}'):.0%} of values look like {name}"
+    if name == "age" and is_unit_name(r["column"]) and dtype == "TEXT" and distinct and distinct <= LOW_CARD:
+        seen = [str(v) for v, _ in _shapes(r) + json.loads(r.get("top") or "[]") if v is not None]
+        if seen and not any(re.search(r"\d", v) for v in seen):    # "years", "days": the unit of an age, no value
+            return "", 0.85, "auto", "name+value", f"{why_name}, but also UNIT, and none of the {distinct} distinct values has a digit: a unit"
+    if name == "masked" and dtype == "TEXT":    # LOCATION of a wound, SITE of an implant: a place on the body
+        top = [(v, n) for v, n in json.loads(r.get("top") or "[]") if v is not None and str(v).strip()]
+        body = sum(n for v, n in top if is_body_site(v)) / max(sum(n for _, n in top), 1)
+        if len(top) >= 3 and body >= BODY_SHARE:
+            return "", 0.85, "auto", "name+value", f"{why_name}, but {body:.0%} of the common values are places on the body"
+    if name and dtype in ("TEXT", "NUMBER", "FLOAT") and distinct and distinct <= len(FLAG_VALUES):
+        seen = {re.sub(r"\.0+$", "", str(v).strip().lower()) for v, _ in json.loads(r.get("top") or "[]") if v is not None}
+        if len(seen) >= distinct and seen <= FLAG_VALUES:    # every value is known, and all are yes / no / 0 / 1 / unknown
+            return "", 0.9, "auto", "name+value", f"{why_name}, but the only values are {' / '.join(sorted(seen - {''}))}: a flag"
+    if name in PERSON and dtype == "TEXT" and distinct and distinct <= LOW_CARD and nn >= REPEATS * distinct:
+        return (name, 0.5, "review", "conflict",    # FIRST_..._NAME of a scale, or the few physicians of a unit: a person decides
+                f"{why_name}, but only {distinct} distinct values in {nn:,} rows: names of people, or a list of categories?")
+    if name:
+        return name, 0.8, "auto", "name", why_name
+
+    # no name rule and no clear value evidence: "not PHI" needs a positive reason
+    if nn == 0:
+        return "", 0.9, "auto", "value", "all values are null or empty"
+    if dtype in ("BOOLEAN", "TIME"):
+        return "", 0.9, "auto", "type", f"type {dtype}"
+    if distinct is None:
+        return "", 0.3, "review", "unknown", f"type {dtype}: values are not profiled"
+    if nn < MIN_VALUES:
+        return "", 0.3, "review", "unknown", f"only {nn} values: too little to decide"
+    if dtype == "TEXT" and distinct > LOW_CARD and (r.get("len_max") or 0) >= LONG_VALUE and r.get("n_space"):
+        return ("free_text", 0.5, "review", "value",    # a result column: numbers in most rows, a report in some
+                f"most values are short, but the longest has {r['len_max']:,} characters: free text in some rows?")
+    if dtype in ("NUMBER", "FLOAT") or _share(r, "n_number") >= MIN_SHARE:
+        if distinct / nn >= UNIQUE:
+            return "id", 0.5, "review", "value", "numbers, almost unique: looks like an identifier"
+        if distinct > HIGH_CARD:
+            return "", 0.4, "review", "value", f"numbers with {distinct:,} distinct values: identifier or measure?"
+        return "", 0.8, "auto", "value", f"numbers with {distinct:,} distinct values"
+    if _person_share(r) >= 0.5:
+        return "name", 0.6, "review", "value", f"{_person_share(r):.0%} of the common values are written like 'Last, First'"
+    kind, hinted, word = comment_hint(comment)
+    if kind in ("person", "place"):
+        return hinted, 0.5, "review", "comment", f"comment mentions '{word}'"
+    if dtype == "TEXT" and distinct <= LOW_CARD:
+        if r["len_max"] <= CODE_LEN and not r["n_space"]:
+            return "", 0.85, "auto", "value", f"{distinct} short codes"
+        if kind == "safe":
+            return "", 0.8, "auto", "comment+value", f"{distinct} distinct values; comment mentions '{word}'"
+        return "", 0.4, "review", "value", f"only {distinct} distinct values: check that they are not names"
+    return "", 0.3, "review", "unknown", f"type {dtype}, no rule matches"
+
+
+def _consistency(rows):
+    """Same column name, different entity in different tables -> all of them go to review."""
+    labels = defaultdict(Counter)
+    for r in rows:
+        labels[r["column"]][r["proposed"]] += 1
+    for r in rows:
+        seen = labels[r["column"]]
+        kinds = {"date" if k in DATE_FAMILY else k for k in seen}    # date vs timestamp is fine
+        if len(kinds) > 1:
+            r["status"] = "review"
+            r["reason"] += "; other tables: " + ", ".join(f"{k or 'none'} x{n}" for k, n in seen.most_common())
+
+
+def _empty_tables(work_dir, rows, comments, databases, keep):
+    """
+    Rows for the columns of tables with no rows in this copy (profile skips them, so there is nothing
+    to go by but the catalog). The real data may have rows, so they still go into the map:
+    a column name seen in other tables takes their proposal; a new name goes to review with the
+    entity its name (or its date type) points to.
+    """
+    from profiler import profile_path
+    cat = os.path.join(work_dir, "catalog")
+    if not os.path.exists(os.path.join(cat, "tables.parquet")) or not os.path.exists(os.path.join(cat, "columns.parquet")):
+        return []
+    empty = {(t["database"], t["schema"], t["table"]) for t in pq.read_table(os.path.join(cat, "tables.parquet")).to_pylist()
+             if t.get("rows") == 0 and not os.path.exists(profile_path(work_dir, t))
+             and (not databases or t["database"] in databases) and keep(t["schema"], t["table"], t["database"])}
+    if not empty:
+        return []
+    seen = defaultdict(Counter)    # column name -> Counter of (proposed, status) in the profiled tables
+    for r in rows:
+        seen[r["column"]][r["proposed"], r["status"]] += 1
+    out = []
+    for c in sorted(pq.read_table(os.path.join(cat, "columns.parquet")).to_pylist(), key=lambda c: (c["database"], c["schema"], c["table"], c["position"])):
+        key = (c["database"], c["schema"], c["table"])
+        if key not in empty:
+            continue
+        dtype = c["data_type"]
+        if seen[c["column"]]:
+            (proposed, status), n = seen[c["column"]].most_common(1)[0]
+            conf, source, reason = 0.6, "name", f"no rows in this copy; the same column in {n} other table(s) has {proposed or 'none'}"
+        else:
+            proposed, why = name_rule(c["column"])
+            if not proposed and dtype.startswith(("TIMESTAMP", "DATE")):
+                proposed, why = ("date" if dtype == "DATE" else "timestamp"), f"type {dtype}"
+            conf, status, source = 0.4, "review", "name" if proposed else "unknown"
+            reason = "no rows in this copy, so no values to look at: " + (why if proposed else "choose by the name")
+        out.append({"database": c["database"], "schema": c["schema"], "table": c["table"], "column": c["column"],
+                    "data_type": dtype, "scanned": 0, "distinct": 0, "null_pct": None, "proposed": proposed,
+                    "confidence": conf, "status": status, "source": source, "reason": reason,
+                    "comment": comments.get(key + (c["column"],), ""), "evidence": "empty"})
+    print(f"{len(out)} columns of {len(empty)} tables with no rows in this copy: decided by the name (look again on the real data)")
+    return out
+
+
+def _comments(work_dir):
+    """{(database, schema, table, column): comment} from the catalog; empty if there is none."""
+    path = os.path.join(work_dir, "catalog", "columns.parquet")
+    if not os.path.exists(path):
+        return {}
+    return {(c["database"], c["schema"], c["table"], c["column"]): " ".join((c["comment"] or "").split())[:300]
+            for c in pq.read_table(path).to_pylist()}
+
+
+def classify(work_dir=WORK_DIR, databases=None, schemas=None):
+    """
+    Classify every profiled column that matches the filters and write the review file.
+    schemas is a list of schema names or {schema: [tables]}, as in discover().
+    Returns the rows (list of dicts). Prints counts only, no names and no values.
+    """
+    rows, comments, keep = [], _comments(work_dir), selector(schemas)
+    recounts = {}    # columns counted again on the whole table (review.recount()): their numbers replace the sample's
+    for path in glob.glob(os.path.join(work_dir, "recount", "*", "*", "*.json")):
+        with open(path) as f:
+            for column, s in json.load(f).items():
+                if s.get("key") and s.get("non_null") is not None:
+                    recounts[tuple(s["key"]) + (column,)] = s
+    for path in sorted(glob.glob(os.path.join(work_dir, "profile", "*", "*", "*.parquet"))):
+        for r in pq.read_table(path).to_pylist():
+            if (databases and r["database"] not in databases) or not keep(r["schema"], r["table"], r["database"]):
+                continue
+            s = recounts.get((r["database"], r["schema"], r["table"], r["column"]))
+            if s:
+                r.update({k: v for k, v in s.items() if k not in ("key", "rows")}, scanned=s.get("rows") or r["scanned"])
+            comment = comments.get((r["database"], r["schema"], r["table"], r["column"]), "")
+            proposed, conf, status, source, reason = decide(r, comment)
+            rows.append({**{k: r[k] for k in FIELDS[:6]}, "distinct": r.get("distinct"),
+                         "null_pct": round(100 * (1 - r["non_null"] / r["scanned"]), 1) if r["scanned"] and r["non_null"] is not None else None,
+                         "proposed": proposed, "confidence": conf, "status": status,
+                         "source": source, "reason": reason, "comment": comment, "evidence": evidence(r)})
+    _consistency(rows)
+    rows += _empty_tables(work_dir, rows, comments, databases, keep)    # after the consistency check: they have no values to compare
+
+    out = os.path.join(work_dir, "mapping")
+    os.makedirs(out, exist_ok=True)
+    path = os.path.join(out, "mapping_review.csv")
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=FIELDS)
+        w.writeheader()
+        w.writerows(rows)
+
+    review = [r for r in rows if r["status"] == "review"]
+    tables = {(r["database"], r["schema"], r["table"]) for r in rows}
+    print(f"{len(rows)} columns in {len(tables)} tables: {len(rows) - len(review)} auto, {len(review)} review "
+          f"({len({r['column'] for r in review})} distinct column names)")
+    print("auto, by entity   :", dict(Counter(r["proposed"] or "none" for r in rows if r["status"] == "auto").most_common()))
+    print("review, by source :", dict(Counter(r["source"] for r in review).most_common()))
+    print("what the profile saw:", dict(Counter(r["evidence"] for r in rows).most_common()),
+          "(masked / empty: the decision rests on the name; look again on the real data)")
+    print(f"-> {path}")
+    return rows

@@ -1,0 +1,15 @@
+.git
+**/__pycache__
+**/*.pyc
+config.yaml
+/secrets/
+/work/
+/lake/
+/runs/
+*.parquet
+*.csv
+*.xlsx
+*.log
+*.env
+web/node_modules/
+web/dist/

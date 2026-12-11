@@ -1,0 +1,10 @@
+label: Classify
+icon: "⚑"
+order: 10
+fields:
+  - {key: scope, label: "tables (empty = config.yaml scope)", type: textarea, rows: 4, default: "",
+     placeholder: "MY_DB.MY_SCHEMA: [MY_TABLE, MY_PREFIX_*]", help: "YAML: schema -> tables (* = wildcard, [] = every table)"}
+blurb: >
+  A proposed deid entity for every profiled column: name rules, value evidence and consistency across tables (no
+  language model). Clear columns are "auto", the rest go to review. Writes work/mapping/mapping_review.csv (names and
+  numbers only) and adds every column name to decide to decisions.csv.

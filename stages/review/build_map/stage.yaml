@@ -1,0 +1,9 @@
+label: Build map
+icon: "⇶"
+order: 40
+fields:
+  - {key: schema, label: "schema (MY_DB.MY_SCHEMA; empty = every schema)", type: text, default: ""}
+blurb: >
+  The deid map of each schema from the decisions and approvals: work/mapping/<DB>/<SCHEMA>/deid_map.json. A table
+  with an undecided column, or whose related columns have another entity, is left out. Columns are never dropped:
+  an old "drop" decision becomes masked.

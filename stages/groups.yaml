@@ -1,0 +1,9 @@
+# Stage categories, in the order the Run page shows them. A stage's category is the folder it is in
+# (stages/<category>/<stage>/stage.yaml).
+groups:
+  - key: catalog
+    label: Catalog
+  - key: review
+    label: Review
+  - key: lake
+    label: Deid lake

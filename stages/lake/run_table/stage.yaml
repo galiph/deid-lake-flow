@@ -1,0 +1,10 @@
+label: Run table
+icon: "▶"
+order: 5
+spark: true
+snowflake: true
+fields:
+  - {key: table, label: "table (MY_DB.MY_SCHEMA.MY_TABLE)", type: table, default: "", required: true}
+blurb: >
+  One table end to end: 1/4 map (its schema's map again, from the approvals), 2/4 check (a BLOCK stops here),
+  3/4 deid into the lake, 4/4 verify. The Tables page starts it with its Run button; the result is shown there.

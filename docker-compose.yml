@@ -1,0 +1,22 @@
+# deid-lake-flow. Start:  docker compose up -d --build   (the licence: secrets/license.json, or JSL_LICENSE=/path/to/it.json)
+# Open http://localhost:8765 on this machine (or forward the port: ssh -L 8765:localhost:8765).
+services:
+  deidlake:
+    build:
+      context: .
+      secrets: [jsl_license]          # installs spark-nlp-jsl at build time; not kept in the image
+    image: deid-lake-flow:latest
+    ports:
+      - "127.0.0.1:${DEIDLAKE_PORT:-8765}:8765"   # this machine only: the pages show values of the real data
+    volumes:
+      - deidlake-data:/data           # config.yaml, work/, lake/, runs/, secrets/
+    environment:
+      JSL_LICENSE_FILE: /run/secrets/jsl_license
+    secrets: [jsl_license]
+    shm_size: 2gb
+    restart: unless-stopped
+secrets:
+  jsl_license:
+    file: ${JSL_LICENSE:-./secrets/license.json}   # copy license.example.json there and fill it in
+volumes:
+  deidlake-data:
