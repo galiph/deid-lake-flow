@@ -53,7 +53,7 @@ web/              React-style TypeScript on Preact (vite); web/dist, the built a
 tools/
   make_demo.py    a fake DuckDB database (invented tables and values) to try the app without a real one
   sync_core.py    copy the core modules from the original flat tool and apply this repo's patches
-config.default.yaml, run.sh, Dockerfile, docker-compose.yml, environment.yml
+config.default.yaml, setup.sh (uv), run.sh, requirements.txt + requirements.lock.txt, Dockerfile, docker-compose.yml, environment.yml
 ```
 
 The app home (`DEIDLAKE_HOME`, default `~/deid-home`, made on the first start; `/data` in Docker) holds `config.yaml`, `work/` (catalog, profiles,
@@ -63,9 +63,9 @@ holds names, counts and values of the real data: keep the app home on the machin
 ## Try it without a database
 
 ```bash
-python -m venv .venv && . .venv/bin/activate && pip install fastapi uvicorn psutil pyyaml pyarrow pandas duckdb
 export DEIDLAKE_HOME=/tmp/deid-demo
-python tools/make_demo.py          # a DuckDB file of five invented tables; config.yaml points at it
+./setup.sh --no-spark              # Python 3.10 + the app's packages in .venv (uv)
+.venv/bin/python tools/make_demo.py   # a DuckDB file of five invented tables; config.yaml points at it
 ./run.sh                           # http://localhost:8765 -> Understand -> Find relations; Run -> Classify -> Review
 ```
 
@@ -73,9 +73,9 @@ Deid needs Spark NLP for Healthcare and a licence; without them a table's Run st
 
 ## On the machine that holds the data
 
-[docs/VM.md](docs/VM.md): from zero, step by step: `git clone` this repository, `pip install -r requirements.txt` into the
-Python with Spark NLP for Healthcare, check the machine with `python -m deidlake.doctor`, `./run.sh`. The data goes to
-new folders under `~/deid-home`, outside the code: a `git pull` updates the app and never touches them.
+[docs/VM.md](docs/VM.md): from zero, step by step: `git clone` this repository, `./setup.sh` (uv: Python 3.10, the
+app's exact package versions and Spark NLP for Healthcare of your licence in `.venv`, then a machine check), `./run.sh`.
+The data goes to new folders under `~/deid-home`, outside the code: a `git pull` updates the app and never touches them.
 
 ## Install with Docker
 
@@ -88,7 +88,7 @@ docker compose up -d --build       # http://localhost:8765 (bound to 127.0.0.1)
 The licence is a BuildKit secret: it installs `spark-nlp-jsl` of the licence's version and is not stored in the image.
 Then set the Snowflake settings and the date shift on the Config page.
 
-## Install without Docker (conda)
+## Install with conda instead of uv
 
 ```bash
 conda env create -f environment.yml && conda activate deid-lake-flow

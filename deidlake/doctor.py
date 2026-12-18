@@ -57,7 +57,7 @@ def main() -> None:
     spark = {m: has(m) for m in ("pyspark", "sparknlp", "sparknlp_jsl")}
     for m, v in spark.items():
         line(OK if v else BAD, f"{m} {v or 'missing'} (deid)", "Spark NLP for Healthcare is installed with its licence: "
-             "run the app with the Python that has it (PY=... ./run.sh)")
+             "upload the licence on the Config page, then ./setup.sh again (or PY=<a Python that has it> ./run.sh)")
     java, jv = shutil.which("java"), ""
     if java:
         r = subprocess.run([java, "-version"], capture_output=True, text=True)

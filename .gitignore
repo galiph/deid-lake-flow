@@ -40,6 +40,7 @@ __pycache__/
 # web app: web/dist (the built app) IS in git, so a machine runs the app after a git clone without Node; build it again
 # (cd web && npm run build) and commit it with every change of web/src. The lock file stays out (generated hashes).
 web/node_modules/
+/.venv/
 web/package-lock.json
 web/bun.lock
 *.tar.gz

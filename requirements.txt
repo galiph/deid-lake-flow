@@ -1,4 +1,6 @@
-# the app (server, jobs, review); Spark NLP for Healthcare (spark-nlp, spark-nlp-jsl) is installed with the JSL
+# the app (server, jobs, review); requirements.lock.txt holds the exact versions for Python 3.10 on Linux (setup.sh
+# installs those: uv pip compile requirements.txt --python-version 3.10 --python-platform x86_64-manylinux_2_28
+# --no-annotate -o requirements.lock.txt); Spark NLP for Healthcare (spark-nlp, spark-nlp-jsl) is installed with the JSL
 # licence, see README ("Install without Docker")
 fastapi>=0.110
 uvicorn>=0.29
@@ -6,6 +8,7 @@ psutil
 pyyaml
 pyarrow
 pandas
+numpy<2                         # Spark 3.5 and Spark NLP are not made for numpy 2
 openpyxl                        # a client policy file as .xlsx (optional)
 snowflake-connector-python      # the Snowflake steps: Discover, Profile, Rare values, Deid, Verify
 duckdb                          # the lake as one DuckDB file of views; a DuckDB source; the demo
