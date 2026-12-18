@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pyarrow.parquet as pq
 
-from profiler import _q
+from profiler import _q, table_sql
 
 TS_FMT = "YYYY-MM-DD HH24:MI:SS"    # timestamps as text; TIMESTAMP_TZ / LTZ are converted to UTC first
 MAX_FILE_SIZE = 16_000_000          # about 16 MB per Parquet file: Spark works on one file at a time, small files show progress
@@ -38,8 +38,9 @@ def live_columns(cur, db, schema, table):
     return [(r[0], r[1]) for r in rows]
 
 
-def build_select(db, schema, table, columns, limit=None):
-    """SELECT with dates and timestamps as text. columns = [(column, data_type)] to unload."""
+def build_select(db, schema, table, columns, limit=None, sample=False):
+    """SELECT with dates and timestamps as text. columns = [(column, data_type)] to unload.
+    limit: the first rows only; with sample=True: that many rows taken at random from the whole table."""
     exprs = []
     for name, dtype in columns:
         q = _q(name)
@@ -55,8 +56,8 @@ def build_select(db, schema, table, columns, limit=None):
             exprs.append(f"TO_JSON({q}) AS {q}")
         else:
             exprs.append(q)
-    return (f"SELECT {', '.join(exprs)} FROM {_q(db)}.{_q(schema)}.{_q(table)}"
-            + (f" LIMIT {int(limit)}" if limit else ""))
+    return (f"SELECT {', '.join(exprs)} FROM {table_sql(db, schema, table)}"
+            + ((f" SAMPLE ({int(limit)} ROWS)" if sample else f" LIMIT {int(limit)}") if limit else ""))
 
 
 def _parquet_files(folder):
@@ -93,7 +94,7 @@ def _download(cur, stage, out, say):
     raise RuntimeError(f"{len(missing)} of {len(on_stage)} files still missing after {RETRIES} attempts")
 
 
-def unload(cur, db, schema, table, out, columns, limit=None, say=print):
+def unload(cur, db, schema, table, out, columns, limit=None, say=print, sample=False):
     """
     Unload the given columns of one table into the folder "out" (emptied first).
     Returns the number of rows. The stage folder is removed again, also after a failure.
@@ -107,7 +108,7 @@ def unload(cur, db, schema, table, out, columns, limit=None, say=print):
     os.makedirs(out)
     cur.execute(f"REMOVE {stage}")    # leftovers of an earlier run
     try:
-        result = cur.execute(f"""COPY INTO {stage} FROM ({build_select(db, schema, table, columns, limit)})
+        result = cur.execute(f"""COPY INTO {stage} FROM ({build_select(db, schema, table, columns, limit, sample)})
                                  FILE_FORMAT = (TYPE = PARQUET) HEADER = TRUE
                                  MAX_FILE_SIZE = {MAX_FILE_SIZE} OVERWRITE = TRUE""").fetchone()
         rows = int(result[0]) if result else 0

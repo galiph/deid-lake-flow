@@ -31,6 +31,7 @@ import glob
 import json
 import os
 import shutil
+import sys
 import time
 from collections import Counter
 
@@ -59,6 +60,14 @@ def start_spark(license_file, memory=None, **conf):
         return active
     import sparknlp_jsl
 
+    # the Python workers must be this same Python: else Spark starts the "python3" of the PATH, often another
+    # version without pyspark or too new for it ("No module named 'typing.io'"), and every task fails
+    os.environ["PYSPARK_PYTHON"] = os.environ["PYSPARK_DRIVER_PYTHON"] = sys.executable
+    # ... and they must find these modules (deid's date and age functions run in them): this folder on their path
+    here = os.path.dirname(os.path.abspath(__file__))
+    paths = [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p]
+    if here not in paths:
+        os.environ["PYTHONPATH"] = os.pathsep.join([here] + paths)
     with open(os.path.expanduser(license_file)) as f:
         keys = json.load(f)
     os.environ.update({k: str(v) for k, v in keys.items()})    # the libraries read the license from here
@@ -67,9 +76,11 @@ def start_spark(license_file, memory=None, **conf):
     settings = {"spark.driver.memory": memory, "spark.driver.maxResultSize": "4G",
                 "spark.serializer": "org.apache.spark.serializer.KryoSerializer",
                 "spark.kryoserializer.buffer.max": "2000M"}
+    settings["spark.executorEnv.PYTHONPATH"] = os.environ["PYTHONPATH"]
     settings.update(conf)
     spark = sparknlp_jsl.start(keys["SECRET"], params=settings)
-    print(f"Spark {spark.version}, Spark NLP for Healthcare {sparknlp_jsl.version()}, driver memory {memory}")
+    print(f"Spark {spark.version}, Spark NLP for Healthcare {sparknlp_jsl.version()}, driver memory {memory}, "
+          f"{spark.conf.get('spark.ma' 'ster')} ({spark.sparkContext.defaultParallelism} tasks at a time)")
     return spark
 
 

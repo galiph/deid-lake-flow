@@ -41,10 +41,13 @@ from decimal import Decimal, InvalidOperation
 import pyarrow.parquet as pq
 
 from discover import WORK_DIR, deid_path, selector
-from profiler import spawn, tail
+from profiler import as_of, spawn, tail
 from unload import live_columns, row_count, unload
 
 DATE_ENTITIES = ("date", "timestamp")
+# the client's own masks: every filled value becomes the same stand-in, as the client hides it in its copies
+STARS, MASK_DATE, MASK_NUMBER = "******", "0001-01-01", -1
+MASK_ENTITIES = ("masked_stars", "masked_date", "masked_number")
 # the date shift: with it the dates can be shifted back, so it is kept out of notebooks, in a file next to this one
 SHIFT_FILE = os.environ.get("DEID_LAKE_SHIFT") or os.path.join(os.environ.get("DEID_LAKE_HOME") or os.path.dirname(os.path.abspath(__file__)), "shift.json")
 MAX_BAD_DATES = 0.01    # more than this share of unreadable dates in a column stops the table
@@ -307,10 +310,44 @@ def _watch(spark, say, every=60):
     return stop.set
 
 
+def _client_mask(spark, df, table_map):
+    """The client's own masks; an empty cell stays as it is.
+    masked_stars: every filled value becomes ****** (a column that is not text becomes text).
+    masked_number: every filled value becomes -1, in its own type.
+    masked_date: every filled value becomes 0001-01-01 in its own type; a text keeps its time part, zeroed
+    (1957-12-28 00:00:00.000 -> 0001-01-01 00:00:00.000)."""
+    from pyspark.sql import functions as F
+
+    types = {f.name: f.dataType.simpleString() for f in df.schema.fields}
+    for c, e in table_map.items():
+        if e not in MASK_ENTITIES or c not in df.columns:
+            continue
+        kind, text = types[c], F.col(c).cast("string")
+        empty = F.col(c).isNull() | (F.trim(text) == "")
+        if e == "masked_stars":
+            df = df.withColumn(c, F.when(empty, text).otherwise(F.lit(STARS)))
+            continue
+        if e == "masked_number":    # in its own type: a number stays a number, a text gets the text "-1"
+            df = df.withColumn(c, F.when(empty, F.col(c)).otherwise(F.lit(MASK_NUMBER).cast(kind)))
+            continue
+        if kind == "date" or kind.startswith("timestamp"):
+            # year 1 is before 1582: Spark refuses to write it unless told to write the dates as they are
+            spark.conf.set("spark.sql.parquet.datetimeRebaseModeInWrite", "CORRECTED")
+            spark.conf.set("spark.sql.parquet.int96RebaseModeInWrite", "CORRECTED")
+            new = F.to_date(F.lit(MASK_DATE)) if kind == "date" else F.to_timestamp(F.lit(MASK_DATE + " 00:00:00"))
+            df = df.withColumn(c, F.when(F.col(c).isNull(), F.col(c)).otherwise(new))
+        else:
+            new = F.when(text.rlike(r"^\d{4}-\d{2}-\d{2}"),
+                         F.concat(F.lit(MASK_DATE), F.regexp_replace(F.substring(text, 11, 1000), r"\d", "0"))).otherwise(F.lit(MASK_DATE))
+            df = df.withColumn(c, F.when(empty, text).otherwise(new))
+    return df
+
+
 def _obfuscate(spark, df, table_map, days, seconds, seed):
     from sparknlp_jsl.structured_deidentification import StructuredDeidentification
 
-    column_map = {c: e for c, e in table_map.items() if e and c in df.columns}
+    df = _client_mask(spark, df, table_map)
+    column_map = {c: e for c, e in table_map.items() if e and e not in MASK_ENTITIES and c in df.columns}
     if not column_map:
         return df
     _whole(days, seconds)
@@ -321,18 +358,24 @@ def _obfuscate(spark, df, table_map, days, seconds, seed):
 
 
 def _columns(cur, db, schema, table, table_map, free_text):
-    """Check the map against the table as it is now. Returns (columns to unload, map of those, dropped names)."""
+    """
+    The map against the table as it is now. Only the columns of the map are read: a column the table has
+    and the map does not (the table was loaded again with a new column) is left out of the download and
+    of the lake, and named in the status; it gets into the lake after it is profiled, decided and approved.
+    Returns (columns to unload, map of those, dropped names, columns not in the map).
+    """
     if "drop" in table_map.values() or free_text == "drop":
         raise RuntimeError("a column is mapped to drop: columns are never dropped in deid, decide masked (build the map again)")
     live = live_columns(cur, db, schema, table)
-    unknown = [c for c, _ in live if c not in table_map]
-    if unknown:
-        raise RuntimeError(f"{len(unknown)} columns are not in the map (profile and classify again): {unknown[:5]}")
+    new = [c for c, _ in live if c not in table_map]
+    live = [(c, t) for c, t in live if c in table_map]
+    if not live:
+        raise RuntimeError("none of the columns of the map is in the table now")
     gone = lambda c: table_map[c] == "drop" or (table_map[c] == "free_text" and free_text == "drop")
     keep = [(c, t) for c, t in live if not gone(c)]
     if not keep:
         raise RuntimeError("every column is dropped")
-    return keep, {c: table_map[c] for c, _ in keep}, [c for c, _ in live if gone(c)]
+    return keep, {c: table_map[c] for c, _ in keep}, [c for c, _ in live if gone(c)], new
 
 
 def _raw_dir(work_dir, db, schema, table):
@@ -352,6 +395,7 @@ def _downloaded(raw, columns):
         with open(os.path.join(raw, DOWNLOADED)) as f:
             note = json.load(f)
         same = note.get("columns") in (None, [list(c) for c in columns])    # no columns: marked by hand (extras.py keep)
+        same = same and (note.get("columns") is None or note.get("as_of", "") == as_of())    # read at another moment: download again
         return note["rows"] if same and row_count(raw) == note["rows"] else 0
     except (OSError, ValueError, KeyError):
         return 0
@@ -389,15 +433,19 @@ def deid_table(spark, db, schema, table, table_map, days, seconds, work_dir=WORK
         return {"status": f"waiting: {list(table_map.values()).count('free_text')} free_text columns, free text is not deidentified yet"}
     try:
         with connection.connect() as conn, conn.cursor() as cur:
-            keep, kept_map, dropped = _columns(cur, db, schema, table, table_map, free_text)
-            rows = _downloaded(raw, keep)
+            keep, kept_map, dropped, new = _columns(cur, db, schema, table, table_map, free_text)
+            if new:
+                say(f"    {len(new)} columns of the table are not in the map and are not read (new in the table): {new[:10]}")
+            rows, got = _downloaded(raw, keep), time.time()
             if rows:
                 say(f"    using the download of an earlier run ({rows:,} rows), nothing is downloaded again")
+                download = None    # nothing downloaded this time
             else:
                 rows = unload(cur, db, schema, table, raw, keep, say=say)
+                download = round((time.time() - got) / 60, 1)
                 if rows:
                     with open(os.path.join(raw, DOWNLOADED), "w") as f:    # written last: the download is whole and counted
-                        json.dump({"rows": rows, "columns": [list(c) for c in keep]}, f)
+                        json.dump({"rows": rows, "columns": [list(c) for c in keep], "as_of": as_of()}, f)
         if not rows:
             return {"status": "skipped: empty"}
 
@@ -424,12 +472,14 @@ def deid_table(spark, db, schema, table, table_map, days, seconds, work_dir=WORK
             shutil.rmtree(out, ignore_errors=True)    # never leave a wrong table in the lake
             raise RuntimeError(f"row count mismatch: unloaded {rows:,}, written {written:,}; output removed")
         finished = True
-        return {"status": "ok", "rows": rows, "columns": len(keep), "dropped": dropped, "path": out,
+        return {"status": "ok", "rows": rows, "columns": len(keep), "dropped": dropped, "path": out, "as_of": as_of() or None,
+                "not_in_map": new,
                 "dates_set_to_null": {c: bad for c, (bad, _) in dates.items() if bad},
                 "ages_set_to_null": {c: a[0] for c, a in ages.items() if a[0]},
                 "ages_from_other_units": {c: a[2] for c, a in ages.items() if a[2]},
                 "deidentified": sum(bool(e) for e in kept_map.values()),
-                "minutes": round((time.time() - start) / 60, 1)}
+                "minutes": round((time.time() - start) / 60, 1),    # all of it, the download too
+                "download_minutes": download}
     finally:
         watched()
         if finished and not keep_raw:    # a table that failed keeps its download: the next run starts from it
@@ -545,7 +595,7 @@ def _form(value):
     return "null" if value is None else re.sub(r"[A-Za-z]", "A", re.sub(r"\d", "9", value))[:40]
 
 
-def _sample(spark, schema, table, days, seconds, n, work_dir, seed, free_text, day_first):
+def _sample(spark, schema, table, days, seconds, n, work_dir, seed, free_text, day_first, at_random=False):
     """The map of one table tried on n rows from Snowflake, nothing written: a dict with the rows before and
     after (pandas, PHI: stays in this process), or None for an empty table."""
     import snowflake.connector
@@ -565,8 +615,15 @@ def _sample(spark, schema, table, days, seconds, n, work_dir, seed, free_text, d
     raw = _raw_dir(work_dir, db, schema, table + "__preview")
     try:
         with connection.connect() as conn, conn.cursor() as cur:
-            keep, kept_map, dropped = _columns(cur, db, schema, table, table_map, free_text)
-            rows = unload(cur, db, schema, table, raw, keep, limit=n)
+            keep, kept_map, dropped, new = _columns(cur, db, schema, table, table_map, free_text)
+            how = "first"
+            if at_random:    # rows from all over the table: the first rows often come from one load and look alike
+                try:
+                    rows, how = unload(cur, db, schema, table, raw, keep, limit=n, sample=True), "random"
+                except snowflake.connector.errors.ProgrammingError as e:    # e.g. a view that cannot be sampled
+                    print(f"    random sample not possible ({str(e).splitlines()[0][:120]}): the first {n} rows instead", flush=True)
+            if how == "first":
+                rows = unload(cur, db, schema, table, raw, keep, limit=n)
         if not rows:
             return None
         _small_parts(spark)
@@ -582,12 +639,25 @@ def _sample(spark, schema, table, days, seconds, n, work_dir, seed, free_text, d
         df = df.select(names + [as_text(c).alias(f"{c}__before") for c in names])
         out = _year_months_back(_obfuscate(spark, df, kept_map, days, seconds, seed))
         types_out = {f.name: f.dataType.simpleString() for f in out.schema.fields}
+        # year 1 does not fit a Python or pandas date: the client's masked dates are read as text here
+        out = out.select([F.col(c).cast("string").alias(c) if kept_map.get(c) == "masked_date" else F.col(c) for c in out.columns])
         pdf = out.toPandas()
     finally:
         shutil.rmtree(raw, ignore_errors=True)
-    return {"db": db, "schema": schema, "table": table, "rows": rows, "names": names, "kept_map": kept_map, "dropped": dropped,
+    return {"db": db, "schema": schema, "table": table, "rows": rows, "how": how, "names": names, "kept_map": kept_map, "dropped": dropped,
+            "not_in_map": new,
             "notes": notes, "waits": waits, "text_columns": text_columns, "dates": dates, "ages": ages, "types": types,
             "types_out": types_out, "pdf": pdf}
+
+
+def _is_mask(entity, value):
+    v = "" if value is None else str(value)
+    if entity == "masked_number":
+        try:
+            return float(v) == MASK_NUMBER
+        except ValueError:
+            return False
+    return v == STARS if entity == "masked_stars" else v.startswith(MASK_DATE)
 
 
 def _column_result(t, c):
@@ -595,8 +665,11 @@ def _column_result(t, c):
     text = lambda s: [_as_text(v) for v in s.tolist()]
     kept_map, dates, ages, types, types_out = t["kept_map"], t["dates"], t["ages"], t["types"], t["types_out"]
     before, after = text(t["pdf"][f"{c}__before"]), text(t["pdf"][c])
-    filled = [(b, a) for b, a in zip(before, after) if b is not None]
-    differ = [(b, a) for b, a in filled if not _same_value(b, a)]
+    filled = [(b, a) for b, a in zip(before, after) if b is not None and str(b).strip()]    # empty text has nothing to change
+    if kept_map[c] in MASK_ENTITIES:    # set to the client's mask: changed, also where this copy had the mask already
+        differ = [(b, a) for b, a in filled if _is_mask(kept_map[c], a)]
+    else:
+        differ = [(b, a) for b, a in filled if not _same_value(b, a)]
     changed = 100 * len(differ) / len(filled) if filled else None
     flag = "NOT CHANGED" if kept_map[c] and changed is not None and changed == 0 else "CHANGED WITHOUT AN ENTITY" if differ and not kept_map[c] else ""
     note = f", {dates[c][0]} unreadable dates" if dates.get(c, [0])[0] else ""
@@ -604,7 +677,11 @@ def _column_result(t, c):
         note += f", {ages[c][0]} unreadable ages, {ages[c][2]} from months/weeks/days"
     if types_out.get(c) != types[c]:
         note += f", type {types[c]} -> {types_out.get(c)}"
-    if kept_map[c] and 0 < len(differ) < len(filled):    # some rows came through as they were: how do those look?
+    elif flag == "NOT CHANGED":
+        note += f", type {types[c]}"    # e.g. a number type the library leaves as it is
+    if kept_map[c] in MASK_ENTITIES:
+        note += f"   (set to the client's mask {dict(masked_stars=STARS, masked_number=MASK_NUMBER).get(kept_map[c], MASK_DATE)})"
+    elif kept_map[c] and len(differ) < len(filled):    # some (or all) rows came through as they were: how do those look?
         same = Counter(_form(b) or "(empty)" for b, a in filled if _same_value(b, a))
         note += f"; {sum(same.values())} rows unchanged, looking like " + ", ".join(f"{k!r} x{n}" for k, n in same.most_common(4))
     if c in t["text_columns"]:
@@ -617,21 +694,21 @@ def _column_result(t, c):
 
 
 @connection.old_call
-def compare(spark, schema, table, n=1000, days=None, seconds=None, work_dir=WORK_DIR, seed=10, free_text="skip", day_first=False):
+def compare(spark, schema, table, n=10000, days=None, seconds=None, work_dir=WORK_DIR, seed=10, free_text="skip", day_first=False):
     """
     How much deid changes in one table, on n rows read again from Snowflake and deidentified the same way
     (same map, shift and seed; nothing written): per column the share of filled rows that changed, and for
     all of it the share of the filled cells of the PHI columns that changed and stayed the same.
     Counts and value shapes only. Returns a dict (None for an empty table).
     """
-    t = _sample(spark, schema, table, days, seconds, n, work_dir, seed, free_text, day_first)
+    t = _sample(spark, schema, table, days, seconds, n, work_dir, seed, free_text, day_first, at_random=True)
     if t is None:
         return None
     cols = [{k: v for k, v in _column_result(t, c).items() if k != "pairs"} for c in t["names"]]
     phi = [c for c in cols if c["entity"] != "none"]
     filled, changed = sum(c["filled"] for c in phi), sum(c["changed"] for c in phi)
     plain = [c for c in cols if c["entity"] == "none"]
-    return {"rows": t["rows"], "columns": cols,
+    return {"rows": t["rows"], "sample": t["how"], "columns": cols, "not_in_map": t["not_in_map"],
             "phi_columns": len(phi), "phi_cells": filled, "phi_changed": changed,
             "phi_changed_pct": round(100 * changed / filled, 1) if filled else None,
             "plain_columns": len(plain), "plain_cells": sum(c["filled"] for c in plain),

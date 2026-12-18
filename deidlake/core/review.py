@@ -40,7 +40,9 @@ from discover import WORK_DIR
 
 ENTITIES = ("id", "timestamp", "date", "masked", "address", "city", "country", "state", "email", "zip",
             "name", "first_name", "middle_name", "last_name", "age", "phone", "organization", "free_text",
-            "rule_based_free_text")    # free text cleaned by rules, not by the big model; deid treats it like free_text for now
+            "rule_based_free_text",    # free text cleaned by rules, see below
+            "masked_stars", "masked_date", "masked_number")    # the client's own masks: every value becomes ****** / 0001-01-01 / -1 (deid._client_mask)
+# rule_based_free_text: free text cleaned by rules, not by the big model; deid treats it like free_text for now
 TEXT_ENTITIES = ("free_text", "rule_based_free_text")
 OUTLIER_IQR = 3       # too long = longer than Q3 + OUTLIER_IQR x (Q3 - Q1) of the column's lengths (Tukey's far-out fence)
 SHAPE_SHARE = 0.05    # letters (or spaces) in fewer than this share of the values: a value with them is an outlier
@@ -286,6 +288,38 @@ def _read_tail(work_dir, r):
         return json.load(f)
 
 
+def _cut(value):
+    """A value as the profile and the tail keep it (cut to profiler.TRUNCATE characters): the longest values are
+    kept longer, so one long value would else count as two different ones."""
+    from profiler import TRUNCATE
+    return str(value)[:TRUNCATE]
+
+
+def _seen_count(tail, longest):
+    """How many different values the tail and the longest values hold (read apart from the profile). A profile
+    of a sample can count fewer distinct values than these show: then this is the better floor."""
+    return len({_cut(v[0]) for v in tail or []} | {_cut(v[0]) for v in longest or []})
+
+
+def stale_reasons(p, tail, longest, n_rows):
+    """Why the profile p of a column does not fit its tail and longest values (read later, from the table as
+    it was then) or the row count of the catalog: the table changed between these reads (a staging table that
+    is loaded again, for one). [] = it fits. Counts only, no values."""
+    head = [x for x in json.loads(p.get("top") or "[]") if x[0] is not None]
+    distinct, seen = int(p.get("distinct") or 0), _seen_count(tail, longest)
+    out = []
+    if seen > distinct:
+        out.append(f"longest and tail hold {seen:,} different values, the profile counted {distinct:,}")
+    if p.get("sampled"):
+        return out
+    known = {_cut(x[0]) for x in head}
+    other = {_cut(x[0]): x[1] for x in (tail or []) + (longest or []) if _cut(x[0]) not in known}    # a value in both counts once
+    covered = sum(x[1] for x in head) + sum(other.values())
+    if n_rows is not None and covered > max(n_rows, p.get("scanned") or 0):
+        out.append(f"head, longest and tail together cover {covered:,} rows, the table had {n_rows:,}")
+    return out
+
+
 def _wants_tail(r, every, n):
     """Does this column need a tail? Review columns always; automatic ones only with every=True,
     and not when all its values fit in the tail (distinct <= n): the head shows them already."""
@@ -315,17 +349,18 @@ def tails_missing(work_dir=WORK_DIR, n=20, say=print):
 
 
 @connection.old_call
-def tails(work_dir=WORK_DIR, n=20, cols_per_query=20, restart=False, every=False, say=print):
+def tails(work_dir=WORK_DIR, n=20, cols_per_query=20, restart=False, every=False, tables=None, say=print):
     """
     Least frequent values (the "tail") of every review column, computed inside Snowflake.
     every=True: the automatic columns too (except those with at most n distinct values).
     The profile only keeps the most frequent values; rare values are where names and
     free text show up. Tables that were sampled for the profile are sampled here too.
     Resumes: columns that already have a tail are skipped. Small tables go first, views last.
+    tables: only these {(db, schema, table)} (with restart=True: their tails anew, e.g. after a new profile).
     Output: <work_dir>/tail/<DB>/<SCHEMA>/<TABLE>.json = {column: [[value, count], ...]}  (PHI)
     """
     import snowflake.connector
-    from profiler import TRUNCATE, _q, sample_clause, unhex
+    from profiler import TRUNCATE, _q, sample_clause, table_sql, unhex
 
     profiles, by_table = _profiles(work_dir), defaultdict(list)
     n_rows = {(t["database"], t["schema"], t["table"]): t["rows"]
@@ -333,6 +368,8 @@ def tails(work_dir=WORK_DIR, n=20, cols_per_query=20, restart=False, every=False
     for r in load(work_dir):
         if _wants_tail(r, every, n):
             by_table[r["database"], r["schema"], r["table"]].append(r)
+    if tables is not None:
+        by_table = {k: v for k, v in by_table.items() if k in tables}
     say(f"{sum(map(len, by_table.values())):,} columns in {len(by_table):,} tables" + (" (review and automatic)" if every else " (review)"))
 
     with connection.connect() as conn, conn.cursor() as cur:
@@ -345,7 +382,7 @@ def tails(work_dir=WORK_DIR, n=20, cols_per_query=20, restart=False, every=False
             if todo:
                 say(f"[{i}/{len(by_table)}] {db}.{schema}.{table}: started, {len(todo)} columns, {n_rows.get((db, schema, table)) or '?'} rows")
             sampled = profiles.get(_key(rs[0]), {}).get("sampled")
-            source = f"{_q(db)}.{_q(schema)}.{_q(table)}" + (sample_clause(n_rows.get((db, schema, table))) if sampled else "")
+            source = table_sql(db, schema, table, work_dir) + (sample_clause(n_rows.get((db, schema, table))) if sampled else "")
             try:
                 for j in range(0, len(todo), cols_per_query):
                     chunk = todo[j:j + cols_per_query]
@@ -477,7 +514,7 @@ def outlier_counts(work_dir=WORK_DIR, cols_per_query=40, restart=False, k=OUTLIE
     """
     import math
     import snowflake.connector
-    from profiler import _q, sample_clause
+    from profiler import _q, sample_clause, table_sql
 
     profiles, by_table = _profiles(work_dir), defaultdict(list)
     n_rows = {(t["database"], t["schema"], t["table"]): t["rows"]
@@ -502,7 +539,7 @@ def outlier_counts(work_dir=WORK_DIR, cols_per_query=40, restart=False, k=OUTLIE
             if not todo:
                 continue
             sampled = bool(profiles.get(_key(rs[0][0]), {}).get("sampled"))
-            source = f"{_q(db)}.{_q(schema)}.{_q(table)}" + (sample_clause(n_rows.get((db, schema, table))) if sampled else "")
+            source = table_sql(db, schema, table, work_dir) + (sample_clause(n_rows.get((db, schema, table))) if sampled else "")
             try:
                 for j in range(0, len(todo), cols_per_query):
                     chunk = todo[j:j + cols_per_query]
@@ -579,18 +616,19 @@ def _wants_longest(p, entity=None):
 
 
 @connection.old_call
-def longest(work_dir=WORK_DIR, n=20, cols_per_query=20, restart=False, say=print):
+def longest(work_dir=WORK_DIR, n=20, cols_per_query=20, restart=False, tables=None, say=print):
     """
     The n longest different values of every text column, from Snowflake: head and tail show the
     frequent and the rare values; a name or a note hidden in a column of short values is long and
     shows up here. Every text column, free text included. Sampled tables are sampled here too.
     Resumes: columns that are done are skipped (after a stop, run it again). Small tables first, views last.
+    tables: only these {(db, schema, table)} (with restart=True: their longest values anew).
     Progress: one line per table, "[i/N] table: k columns  seconds"; longest_background() writes it to
     <work_dir>/longest.log, read it with longest_progress().
     Output: <work_dir>/longest/<DB>/<SCHEMA>/<TABLE>.json = {column: [[value, count, length], ...]}  (PHI)
     """
     import snowflake.connector
-    from profiler import _q, sample_clause, unhex
+    from profiler import _q, sample_clause, table_sql, unhex
 
     profiles, by_table = _profiles(work_dir), defaultdict(list)
     sources, approved = _sources(work_dir), read_approved(work_dir)
@@ -600,7 +638,7 @@ def longest(work_dir=WORK_DIR, n=20, cols_per_query=20, restart=False, say=print
         same = by_table[r["database"], r["schema"], r["table"]]
         if _wants_longest(profiles.get(_key(r), {}), _now(r, sources, approved)[0]) and r["column"] not in same:
             same.append(r["column"])
-    by_table = {k: v for k, v in by_table.items() if v}
+    by_table = {k: v for k, v in by_table.items() if v and (tables is None or k in tables)}
     left = sum(len([c for c in cols if c not in read_longest(work_dir, {"database": k[0], "schema": k[1], "table": k[2]})])
                for k, cols in by_table.items())
     say(f"{sum(map(len, by_table.values())):,} text columns in {len(by_table):,} tables, {left:,} of them still to do; "
@@ -615,7 +653,7 @@ def longest(work_dir=WORK_DIR, n=20, cols_per_query=20, restart=False, say=print
             if not todo:
                 continue
             sampled = bool(profiles.get((db, schema, table, cols[0]), {}).get("sampled"))
-            source = f"{_q(db)}.{_q(schema)}.{_q(table)}" + (sample_clause(n_rows.get((db, schema, table))) if sampled else "")
+            source = table_sql(db, schema, table, work_dir) + (sample_clause(n_rows.get((db, schema, table))) if sampled else "")
             try:
                 for j in range(0, len(todo), cols_per_query):
                     chunk = todo[j:j + cols_per_query]
@@ -666,7 +704,7 @@ def export_unique(column, tables, work_dir=WORK_DIR, limit=UNIQUE_MAX, say=print
     """
     import csv
     import snowflake.connector
-    from profiler import _q, unhex
+    from profiler import _q, table_sql, unhex
 
     known = {_table_key(r) for r in load(work_dir) if r["column"] == column}
     tables = [t for t in tables if t in known]
@@ -684,7 +722,7 @@ def export_unique(column, tables, work_dir=WORK_DIR, limit=UNIQUE_MAX, say=print
         for t in sorted(tables):
             db, schema, table = t.split(".", 2)
             c = _q(column)
-            sql = (f"SELECT HEX_ENCODE({c}::VARCHAR) AS v, COUNT(*) AS n FROM {_q(db)}.{_q(schema)}.{_q(table)} "
+            sql = (f"SELECT HEX_ENCODE({c}::VARCHAR) AS v, COUNT(*) AS n FROM {table_sql(db, schema, table, work_dir)} "
                    f"GROUP BY 1 ORDER BY n DESC, v LIMIT {limit + 1}")
             got = cur.execute(sql).fetchall()
             if len(got) > limit:
@@ -718,10 +756,18 @@ def catalog(work_dir=WORK_DIR, profiles=None):
     count_of = lambda r: (counts[_outliers_path(work_dir, r)] if _outliers_path(work_dir, r) in counts
                           else counts.setdefault(_outliers_path(work_dir, r), read_outlier_counts(work_dir, r))).get(r["column"])
 
+    cat_path = os.path.join(work_dir, "catalog", "tables.parquet")
+    n_rows = {(t["database"], t["schema"], t["table"]): t["rows"] for t in pq.read_table(
+        cat_path, columns=["database", "schema", "table", "rows"]).to_pylist()} if os.path.exists(cat_path) else {}
+    longs = {}    # one read per longest file
+    long_of = lambda r: (longs[_longest_path(work_dir, r)] if _longest_path(work_dir, r) in longs
+                         else longs.setdefault(_longest_path(work_dir, r), read_longest(work_dir, r))).get(r["column"])
+
     def missed(r):
-        """The sampled profile saw no value, but the tail (read from the whole table) has some: the column is
-        almost all null. Returns the number of tail values (a floor for distinct), else 0."""
-        return 0 if int(r["distinct"] or 0) else len(tail_of(r) or [])
+        """The profile counted fewer distinct values than the tail and the longest values hold (the profile read a
+        sample: it saw only nulls, or only part of the values). Returns that count (a floor for distinct), else 0."""
+        seen = _seen_count(tail_of(r), long_of(r))
+        return seen if seen > int(r["distinct"] or 0) else 0
 
     def odd(r):
         """Outliers of one table: odd tail values + outlier rows counted in Snowflake;
@@ -756,7 +802,9 @@ def catalog(work_dir=WORK_DIR, profiles=None):
             "reason": _shown_reason(lead), "source": lead[0]["source"], "comment": lead[0]["comment"],
             "type": "/".join(sorted({r["data_type"] for r in rs})),
             "distinct": max(max(int(r["distinct"] or 0), missed(r)) for r in rs),
-            "distinct_floor": any(missed(r) for r in rs) and not any(int(r["distinct"] or 0) for r in rs),    # only a floor: the sample saw no values
+            "stale_tables": sorted({tables[_key(r)[:3]] for r in rs    # the profile does not fit the values read later: the table changed
+                                    if stale_reasons(profiles.get(_key(r), {}), tail_of(r), long_of(r), n_rows.get(_key(r)[:3]))}),
+            "distinct_floor": max(int(r["distinct"] or 0) for r in rs) < max(missed(r) for r in rs),    # only a floor: the profile (a sample) saw fewer
             "tables": [tables[_key(r)[:3]] for r in rs],
             "gold_tables": [tables[_key(r)[:3]] for r in rs if covered(r)],    # tables where a gold map decides it
             "approved_tables": [tables[_key(r)[:3]] for r in rs if frozen(r) is not None],
@@ -779,7 +827,7 @@ def _run_problems(work_dir):
     """The columns the last Run of each table (tables page, board.py) found a problem with:
     {(database, schema, table, column): "kind: why"}; the worst kind first when a column has several."""
     import board
-    order = ["deid", "check BLOCK", "not changed", "verify BLOCK", "changed without an entity", "check WARN"]
+    order = ["deid", "conflict", "undecided", "check BLOCK", "not changed", "verify BLOCK", "changed without an entity", "check WARN"]
     out = {}
     for path in glob.glob(os.path.join(work_dir, "board", "results", "*.json")):
         try:
@@ -889,8 +937,11 @@ def detail(rows, profiles, work_dir=WORK_DIR, head=25, tail=20, scope=""):
                             outliers=outliers(profiles.get(_key(r), {}), _read_tail(work_dir, r).get(r["column"]),
                                               read_outlier_counts(work_dir, r).get(r["column"])),
                             rows=n_rows.get((r["database"], r["schema"], r["table"])),
+                            stale=stale_reasons(profiles.get(_key(r), {}), _read_tail(work_dir, r).get(r["column"]),
+                                                read_longest(work_dir, r).get(r["column"]), n_rows.get((r["database"], r["schema"], r["table"]))),
                             policy=client_policy_of(read_client_policy(work_dir)[0], r),
-                            tail_n=0 if int(r["distinct"] or 0) else len(_read_tail(work_dir, r).get(r["column"]) or []))    # >0: the sample saw no values, the tail did
+                            tail_n=(lambda n: n if n > int(r["distinct"] or 0) else 0)(_seen_count(_read_tail(work_dir, r).get(r["column"]),
+                                                                                                    read_longest(work_dir, r).get(r["column"]))))    # >0: the profile (a sample) saw fewer values than the tail and the longest ones
                        for r in every]}
 
 
@@ -1014,7 +1065,7 @@ def dataset_stats(patient="", documents=DOCUMENT_COLUMNS, only_documents=False, 
       only_documents=True: skips 3 (the patients of every table: slow on big tables)
     Writes <work_dir>/stats/dataset_stats_<time>.md: the summary first (numbers only), then the tables (names: VM only).
     """
-    from profiler import _q
+    from profiler import _q, table_sql
     n_rows = {(t["database"], t["schema"], t["table"]): t for t in pq.read_table(os.path.join(work_dir, "catalog", "tables.parquet")).to_pylist()}
     rows = load(work_dir)
     sources, approved = _sources(work_dir), read_approved(work_dir)
@@ -1072,7 +1123,7 @@ def dataset_stats(patient="", documents=DOCUMENT_COLUMNS, only_documents=False, 
                 say_out("- no table has these columns")
             hlls, per = [], []
             for i, (k, c) in enumerate(sorted(ptab.items(), key=lambda kv: n(kv[0])), 1):
-                src = ".".join(_q(x) for x in k)
+                src = table_sql(*k, work_dir)
                 say(f"[{i}/{len(ptab)}] patients: {'.'.join(k)} ({n(k):,} rows) ...")
                 start = time.time()
                 try:    # one HLL pass: its estimate is the distinct count, its export goes to the merge
@@ -1135,7 +1186,7 @@ def dataset_stats(patient="", documents=DOCUMENT_COLUMNS, only_documents=False, 
             filled = [f"NULLIF(TRIM({_q(c)}::VARCHAR), '') IS NOT NULL" for c in texts] + [f"{_q(c)} IS NOT NULL" for c in binary]
             seq, blen = names_of[k].get("BLOB_SEQ_NUM"), names_of[k].get("BLOB_LENGTH")
             any_text = "(" + " OR ".join(filled) + ")" + (f" AND COALESCE({_q(seq)}, 1) <= 1" if binary and seq else "")
-            src = ".".join(_q(x) for x in k)
+            src = table_sql(*k, work_dir)
             sums = [f"SUM({' + '.join(f'COALESCE(LEN({_q(c)}), 0)' for c in texts) or '0'})",
                     "NULL",    # the stored bytes of the blobs: left out, it reads them all
                     f"SUM(IFF(COALESCE({_q(seq)}, 1) <= 1, {_q(blen)}, 0))" if binary and blen and seq else
@@ -1159,7 +1210,7 @@ def dataset_stats(patient="", documents=DOCUMENT_COLUMNS, only_documents=False, 
                 if k in bridge:    # the patients through the bridge: its distinct (id, patient) pairs
                     c, b, bc, bp = bridge[k]
                     say(f"    patients by {c} through {'.'.join(b)} ...")
-                    pairs = (f"(SELECT DISTINCT {_q(bc)} AS bid_, {_q(bp)}::VARCHAR AS bp_ FROM {'.'.join(_q(x) for x in b)} "
+                    pairs = (f"(SELECT DISTINCT {_q(bc)} AS bid_, {_q(bp)}::VARCHAR AS bp_ FROM {table_sql(*b, work_dir)} "
                              f"WHERE {_q(bc)} IS NOT NULL AND {_q(bp)} IS NOT NULL)")
                     per_pat = f"SELECT x.bp_ AS p, COUNT(*) AS n FROM {src} d JOIN {pairs} x ON d.{_q(c)} = x.bid_ WHERE {any_text} GROUP BY 1"
                     pats = cur.execute(f"SELECT COUNT(*) FROM ({per_pat})").fetchone()[0]
@@ -1307,6 +1358,20 @@ def read_approved(work_dir=WORK_DIR):
         return {}
     with open(approved_path(work_dir)) as f:
         return json.load(f)
+
+
+def forget_approvals(table_key, columns, work_dir=WORK_DIR):
+    """Remove the approvals of these columns of one table ("DB.SCHEMA.TABLE"): they wait for a new approval.
+    profile() calls it for the columns that are new in the table or gone from it since the last profile, so that a
+    column that comes back is looked at again instead of taking an old approval. Returns the removed names."""
+    approved = read_approved(work_dir)
+    cols = approved.get(table_key, {})
+    removed = sorted(c for c in columns if c in cols)
+    if removed:
+        for c in removed:
+            del cols[c]
+        _write_approved(approved, work_dir)
+    return removed
 
 
 def _write_approved(approved, work_dir):

@@ -39,7 +39,7 @@ from profiler import spawn, tail
 
 MODEL = "gemma3:12b"
 URL = "http://127.0.0.1:11434"
-LABELS = tuple(e for e in review.ENTITIES if e != "rule_based_free_text") + ("none",)    # chosen by hand only
+LABELS = tuple(e for e in review.ENTITIES if e not in ("rule_based_free_text", "masked_stars", "masked_date", "masked_number")) + ("none",)    # those: chosen by hand only
 MEANING = {
     "id": "identifier of a person, encounter, account, order or record (MRN, keys, numbers that identify)",
     "name": "full name of a person (patient, physician, staff, user)", "first_name": "given name only",

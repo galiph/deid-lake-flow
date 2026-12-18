@@ -77,6 +77,61 @@ def _q(name):
     return '"' + name.replace('"', '""') + '"'
 
 
+# As of: every read of a table (profile, tail, longest, try, deid, verify) sees the table as it was at one moment,
+# with Snowflake Time Travel. Set on the tables page; kept on this machine, next to the code (like shift.json).
+AS_OF_FILE = os.path.join(os.environ.get("DEID_LAKE_HOME") or os.path.dirname(os.path.abspath(__file__)), "as_of.json")
+AS_OF_FORMAT = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")    # UTC
+_VIEWS = {}
+
+
+def as_of():
+    """The moment the tables are read at, "YYYY-MM-DD HH:MM:SS" in UTC, or "" (now)."""
+    try:
+        with open(AS_OF_FILE) as f:
+            at = (json.load(f) or {}).get("at") or ""
+    except (OSError, ValueError):
+        return ""
+    return at if AS_OF_FORMAT.match(at) else ""
+
+
+def set_as_of(at):
+    """Save the as-of moment ("" = read the tables as they are now). Returns it."""
+    at = (at or "").strip().replace("T", " ")
+    if len(at) == 10:
+        at += " 00:00:00"
+    elif len(at) == 16:
+        at += ":00"
+    if at and not AS_OF_FORMAT.match(at):
+        raise ValueError("as of: write YYYY-MM-DD HH:MM:SS (UTC), or leave it empty for now")
+    with open(AS_OF_FILE, "w") as f:
+        json.dump({"at": at, "set": time.strftime("%Y-%m-%d %H:%M:%S")}, f)
+    return at
+
+
+def is_view(db, schema, table, work_dir=WORK_DIR):
+    """True when the catalog says this is a view: views have no Time Travel and are read as they are now."""
+    path = os.path.join(work_dir, "catalog", "tables.parquet")
+    try:
+        stamp = (path, os.path.getmtime(path))
+    except OSError:
+        return False
+    if stamp not in _VIEWS:
+        _VIEWS.clear()
+        _VIEWS[stamp] = {(t["database"], t["schema"], t["table"]) for t in pq.read_table(
+            path, columns=["database", "schema", "table", "table_type"]).to_pylist() if t["table_type"] == "VIEW"}
+    return (db, schema, table) in _VIEWS[stamp]
+
+
+def table_sql(db, schema, table, work_dir=WORK_DIR, at=None):
+    """The table in a FROM clause: "DB"."SCHEMA"."TABLE", with AT(TIMESTAMP => ...) when an as-of moment is set
+    (not for views). A SAMPLE clause goes after it."""
+    name = f"{_q(db)}.{_q(schema)}.{_q(table)}"
+    at = as_of() if at is None else at
+    if not at or is_view(db, schema, table, work_dir):
+        return name
+    return f"{name} AT(TIMESTAMP => TO_TIMESTAMP_TZ('{at} +00:00', 'YYYY-MM-DD HH24:MI:SS TZH:TZM'))"
+
+
 def sample_clause(rows, sample_rows=SAMPLE_ROWS, block=True):
     """
     The SAMPLE part of a query for a table with this many rows (None = unknown, a view).
@@ -122,7 +177,7 @@ def build_query(db, schema, table, cols, sample="", top_n=TOP_N):
         for det, pattern in DETECTORS.items():
             add(name, f"n_{det}", f"COUNT_IF(REGEXP_LIKE({c}, $${pattern}$$))")
 
-    return f"SELECT {', '.join(exprs)}\nFROM {_q(db)}.{_q(schema)}.{_q(table)}{sample}", keys
+    return f"SELECT {', '.join(exprs)}\nFROM {table_sql(db, schema, table)}{sample}", keys
 
 
 def unhex(value):
@@ -186,6 +241,14 @@ def profile_table(cur, t, cols, sample_rows=SAMPLE_ROWS, top_n=TOP_N, cols_per_q
     return out
 
 
+def _profiled_columns(path):
+    """The column names of a profile file, or None when there is none (or it cannot be read)."""
+    try:
+        return set(pq.read_table(path, columns=["column"]).column("column").to_pylist())
+    except Exception:
+        return None
+
+
 def profile_path(work_dir, t):
     safe = lambda s: re.sub(r"[^A-Za-z0-9_.$-]", "_", s)
     return os.path.join(work_dir, "profile", safe(t["database"]), safe(t["schema"]), safe(t["table"]) + ".parquet")
@@ -238,10 +301,18 @@ def profile(databases=None, schemas=None, tables=None, work_dir=WORK_DIR,
                 start = time.time()
                 try:
                     rows = profile_table(cur, t, cols, sample_rows)
+                    before = _profiled_columns(path)
                     os.makedirs(os.path.dirname(path), exist_ok=True)
                     pq.write_table(pa.Table.from_pylist(rows, schema=PROFILE_SCHEMA), path + ".tmp")
                     os.replace(path + ".tmp", path)    # a crash never leaves a half-written "done" file
                     results[name] = "ok"
+                    if before is not None:    # columns new in the table or gone from it: an old approval must not carry over
+                        import review
+                        now = {r["column"] for r in rows}
+                        reset = review.forget_approvals(name, (now - before) | (before - now), work_dir)
+                        if reset:
+                            say(f"    {len(reset)} approvals removed, the columns are new in the table or gone from it "
+                                f"since the last profile (approve them again): {reset[:10]}")
                     lost = sum(r.get("non_null") is None for r in rows)
                     note = (f"{len(cols)} cols, {max(r['scanned'] for r in rows):,} rows" + (" (sample)" if rows[0]["sampled"] else "")
                             + (f", {lost} columns could not be profiled" if lost else ""))

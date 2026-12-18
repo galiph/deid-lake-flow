@@ -34,6 +34,9 @@ VERSION = 1
 NOT_PHI = ("", "none")
 # shares of the values that make a column PHI whatever the map says (see check())
 STRONG = {"ssn": 0.2, "email": 0.2, "phone": 0.5, "date": 0.8, "timestamp": 0.8, "person": 0.5}
+# "person" is a guess from the shape ("Last, First" also fits "Alert, Oriented"): a column approved as not PHI
+# after looking at its values only WARNs for it; the exact patterns (ssn, email, phone, dates) still BLOCK
+GUESSED = {"person"}
 # leftovers after deid (see verify()): a not-PHI column whose values look like these
 LEFT = {"ssn": re.compile(r"\d{3}-\d{2}-\d{4}"), "email": re.compile(r"[^@\s]+@[^@\s]+\.[A-Za-z]{2,}"),
         "phone": re.compile(r"(\+?1[ .-]?)?\(?\d{3}\)?[ .-]?\d{3}[ .-]?\d{4}"),
@@ -169,22 +172,59 @@ def _small_tables(work_dir, maps):
 
 
 APPROVED_NOTE = "approved as not PHI on our side"
+PHONE = re.compile(r"(\+?1[ .-]?)?\(?\d{3}\)?[ .-]?\d{3}[ .-]?\d{4}")    # profiler.DETECTORS["phone"]
+
+
+def _real_phone(value):
+    """A US phone number could be this: area code and exchange start with 2-9, and not one digit repeated
+    ("0000000000", "0000012345" and "1234567890" with a 0/1 area code are numbers, not phones)."""
+    digits = re.sub(r"\D", "", value)
+    if len(digits) == 11 and digits[0] == "1":
+        digits = digits[1:]
+    return len(digits) == 10 and digits[0] in "23456789" and digits[3] in "23456789" and len(set(digits)) > 1
+
+
+def _shares(prof):
+    """{STRONG kind: share of the non-null values}. The phone count leaves out the most frequent values
+    that have the shape of a phone but cannot be one (zero-padded amounts and codes)."""
+    import classify
+
+    nn = prof.get("non_null") or 0
+    if not nn:
+        return {d: 0.0 for d in STRONG}
+    out = {d: (prof.get(f"n_{d}") or 0) / nn for d in STRONG if d != "person"}
+    try:
+        top = json.loads(prof.get("top") or "[]")
+    except ValueError:
+        top = []
+    fake = sum(c or 0 for v, c in top if v is not None and PHONE.fullmatch(str(v).strip()) and not _real_phone(str(v)))
+    out["phone"] = max(0, (prof.get("n_phone") or 0) - fake) / nn
+    out["person"] = classify._person_share(prof)
+    return out
+
+
+def _guessed(prof):
+    """The kinds that are only a guess from the shape: "person" always; "phone" when every phone-shaped
+    value is digits only, no ( ) - . or space ("9999999999": amounts and ids look the same)."""
+    try:
+        shapes = [s for s, _ in json.loads(prof.get("shapes") or "[]") if s]
+    except ValueError:
+        shapes = []
+    phones = [s for s in shapes if PHONE.fullmatch(s)]
+    return GUESSED | ({"phone"} if phones and all(set(s) == {"9"} for s in phones) else set())
 
 
 def _block_reason(r, entity, prof, approved=False):
     """Why check() would BLOCK this column (a review row, its map entity or None, its profile), or "".
     approved: we approved it as not PHI, so the value rules alone only WARN (clear PHI values still BLOCK)."""
-    import classify
-
     if entity is None:
-        return "column not in the map"
+        return ""    # a new column of the table: deid reads only the columns of the map, so it is not in the lake (check WARNs)
     if entity not in NOT_PHI:
         return ""
     nn = prof.get("non_null") or 0
     if nn:
-        shares = {d: (prof.get(f"n_{d}") or 0) / nn for d in STRONG if d != "person"}
-        shares["person"] = classify._person_share(prof)
-        strong = [d for d, cut in STRONG.items() if shares[d] >= cut]
+        shares, guessed = _shares(prof), _guessed(prof)
+        strong = [d for d, cut in STRONG.items() if shares[d] >= cut and not (approved and d in guessed)]
         if strong:
             return "map says not PHI, values look like " + ", ".join(strong)
     if approved:
@@ -268,7 +308,7 @@ def test_export(kind="check", work_dir=WORK_DIR, out_dir=OUT, say=print):
         key, col = find(lambda r, p, e: True)
         if key:
             del get(*key)[col]
-            plant(key, col, "column taken out of the map", "BLOCK", "not in the map")
+            plant(key, col, "column taken out of the map", "WARN", "not in the map")
         key = (chosen or small)[0]
         get(*key)[TEST_COLUMN] = "id"
         plant(key, TEST_COLUMN, "column added to the map", "WARN", "not in the real table")
@@ -556,9 +596,9 @@ def check_lines(work_dir=WORK_DIR, tables=None):
     Compare the map with what the profile of the real data saw (profile() and classify() first).
     One line per column, flagged:
       BLOCK  the map says not PHI, but the values say otherwise (dates, phone numbers, SSNs, e-mail
-             addresses, names written "Last, First", or a PHI proposal of the value rules), or the
-             column is not in the map at all. deid does not run while a BLOCK line is open.
-      WARN   the map has a column the table no longer has; the map says date but the values are
+             addresses, names written "Last, First", or a PHI proposal of the value rules).
+             deid does not run while a BLOCK line is open.
+      WARN   a column of the table is not in the map (deid does not read it); the map has a column the table no longer has; the map says date but the values are
              not dates (deid would stop); or the map decided on no values and now there are values.
     Names, counts, shares and value shapes only. tables = {(database, schema, table)}: those only.
     Returns the lines.
@@ -576,6 +616,8 @@ def check_lines(work_dir=WORK_DIR, tables=None):
         if os.path.exists(p):
             with open(p) as f:
                 (seen if name == "seen" else approved).update(json.load(f))
+    # the approvals of the review now (our side; none on the client side) go before the copy in the last handoff file
+    approved.update(_approvals(work_dir))
     out, present = [], set()
     for r in rows:
         key = (r["database"], r["schema"], r["table"])
@@ -584,7 +626,7 @@ def check_lines(work_dir=WORK_DIR, tables=None):
         nn = prof.get("non_null") or 0
         share = lambda d: round((prof.get(f"n_{d}") or 0) / nn, 3) if nn else 0.0
         shares = {d: share(d) for d in ("date", "timestamp", "email", "phone", "ssn", "zip")}
-        shares["person"] = round(classify._person_share(prof), 3) if nn else 0.0
+        shares.update({d: round(v, 3) for d, v in _shares(prof).items() if d in ("phone", "person")})
         table_map = maps.get(key)
         ours = None if table_map is None else table_map.get(r["column"])
         line = {**{k: r[k] for k in ("database", "schema", "table", "column", "data_type", "null_pct", "distinct")},
@@ -597,11 +639,14 @@ def check_lines(work_dir=WORK_DIR, tables=None):
         if table_map is None:
             pass    # the table has no map yet: deid skips it
         elif ours is None:
-            flag, why = "BLOCK", "column not in the map (new in the real table)"
+            flag, why = "WARN", "column not in the map (new in the real table): deid does not read it, it is not in the lake"
         elif ours in NOT_PHI:
             strong = [d for d, cut in STRONG.items() if shares[d] >= cut]
-            if strong:
+            mine = _approved_not_phi(approved, key + (r["column"],))
+            if strong and not (mine and set(strong) <= _guessed(prof)):
                 flag, why = "BLOCK", "map says not PHI, values look like " + ", ".join(f"{d} {shares[d]:.0%}" for d in strong)
+            elif strong:    # only the shape guess, and we approved it as not PHI after looking at the values
+                flag, why = "WARN", "map says not PHI, values look like " + ", ".join(f"{d} {shares[d]:.0%}" for d in strong) + f" ({APPROVED_NOTE})"
             else:
                 if r["status"] == "auto" and r["proposed"] not in NOT_PHI and "value" in r["source"]:
                     why = f"map says not PHI, the value rules say {r['proposed']}"
@@ -643,8 +688,8 @@ MAX_JOINS = 300      # pairs of related columns checked at most
 
 def _source_join(cur, a, b):
     """(distinct keys of a, how many of them are in b) in Snowflake; keys compared as text, as in the lake."""
-    from unload import _q
-    side = lambda m: f"SELECT DISTINCT TO_VARCHAR({_q(m[3])}) AS K FROM {_q(m[0])}.{_q(m[1])}.{_q(m[2])} WHERE {_q(m[3])} IS NOT NULL"
+    from profiler import _q, table_sql
+    side = lambda m: f"SELECT DISTINCT TO_VARCHAR({_q(m[3])}) AS K FROM {table_sql(*m[:3])} WHERE {_q(m[3])} IS NOT NULL"
     return tuple(int(v) for v in cur.execute(
         f"SELECT COUNT(*), COUNT(Y.K) FROM ({side(a)}) X LEFT JOIN ({side(b)}) Y ON X.K = Y.K").fetchone())
 
@@ -757,7 +802,7 @@ def verify_lines(work_dir=WORK_DIR, tables=None, say=print):
 
     import lake
 
-    maps, out = _maps(work_dir), []
+    maps, out, approved = _maps(work_dir), [], _approvals(work_dir)
     for st in lake.status(work_dir):
         if st.get("source") == "earlier run" or not st.get("path") or not os.path.exists(st["path"]):
             continue
@@ -793,7 +838,12 @@ def verify_lines(work_dir=WORK_DIR, tables=None, say=print):
             share = {k: round(counts[c][k] / scanned, 4) if scanned else 0 for k in LEFT}
             bad = [k for k, cut in LEFT_SHARE.items() if share[k] >= cut]
             if counts[c]:
+                # as in check: a column approved as not PHI after looking at its values only WARNs when just the shape guess
+                # ("Last, First" also fits "Alert, Oriented") finds something; exact patterns (ssn, email, phone, dates) BLOCK
+                mine = _approved_not_phi(approved, key + (c,))
+                soft = bool(bad) and mine and set(bad) <= GUESSED
                 out.append({"database": key[0], "schema": key[1], "table": key[2], "column": c, "entity": "none",
-                            "scanned": scanned, **share, "flag": "BLOCK" if bad else "",
-                            "why": ("not PHI in the map, but values look like " + ", ".join(f"{k} {share[k]:.1%}" for k in bad)) if bad else ""})
+                            "scanned": scanned, **share, "flag": ("WARN" if soft else "BLOCK") if bad else "",
+                            "why": (("not PHI in the map, but values look like " + ", ".join(f"{k} {share[k]:.1%}" for k in bad))
+                                    + (f" ({APPROVED_NOTE})" if soft else "")) if bad else ""})
     return out + joins(work_dir, say, tables=tables)

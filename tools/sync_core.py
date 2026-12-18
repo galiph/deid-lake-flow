@@ -47,7 +47,7 @@ PATCHES = [
      r'\1\3', 0),
     ("review", r'^(\s+)tables\[key\]\[r\["column"\]\] = entity$',
      r'\1tables[key][r["column"]] = "masked" if entity == "drop" else entity    # columns are never dropped: masked keeps them', re.M),
-    ("deid", r'^(def _columns\(.*\n    """.*"""\n)',
+    ("deid", r'^(def _columns\(.*\n    """(?:.|\n)*?"""\n)',    # one line or more of docstring
      r'\1    if "drop" in table_map.values() or free_text == "drop":\n'
      r'        raise RuntimeError("a column is mapped to drop: columns are never dropped in deid, decide masked (build the map again)")\n', re.M),
     # ---- neutral defaults
