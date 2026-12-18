@@ -1,7 +1,7 @@
-"""run_table: the bar from its "n/4 ..." lines, the result from its last line."""
+"""run_table: the bar from its "n/5 ..." lines, the result from its last line."""
 import re
 
-STEP = re.compile(r"^(\d)/4 (\w+)")
+STEP = re.compile(r"^(\d)/5 (\w+)")
 
 
 def parse(lines, params, out):
@@ -9,6 +9,6 @@ def parse(lines, params, out):
     r = next((l.split("] ", 1)[1] for l in reversed(lines) if l.startswith("[run_table] ")), None)
     if m:
         n = int(m.group(1))
-        done = 4 if r and r.endswith(": ok") else n - 1
-        out["progress"] = {"done": done, "total": 4, "pct": done / 4, "text": f"{n}/4 {m.group(2)}"}
+        done = 5 if r and r.endswith(": ok") else n - 1
+        out["progress"] = {"done": done, "total": 5, "pct": done / 5, "text": f"{n}/5 {m.group(2)}"}
     out["result"] = r

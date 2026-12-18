@@ -76,6 +76,7 @@ button:disabled { opacity: .45; cursor: default; }
 .bulk { margin: 6px 8px; } .bulk.picking { border-color: var(--blue); }
 .title { display: flex; align-items: center; gap: 10px; } .title h2 { font-size: 18px; }
 .meta { color: var(--muted); margin: 4px 0; } .comment { font-style: italic; color: #c7cbd2; margin: 4px 0; }
+.weak.runbad, .weaknote.runbad { color: var(--red); }
 .weaknote { color: var(--amber); margin: 6px 0; } .scope { margin: 8px 0 4px; color: #b8c4d6; }
 .why, .suggest, .pnow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
 .plabel { color: var(--muted); font-size: 12px; margin-left: 6px; }

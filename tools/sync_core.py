@@ -60,7 +60,7 @@ PATCHES = [
     (None, r'/home/[a-z0-9_-]+/', '/path/to/', 0),
 ]
 
-KEEP = ["explore"]    # our own stand-ins in deidlake/core: never written over
+KEEP = ["explore", "board"]    # our own stand-ins in deidlake/core: never written over
 
 HEADER = ('# Copied from the original flat tool by tools/sync_core.py (patched there): edit the original and sync,\n'
           '# or note the change in tools/sync_core.py, so that a later sync keeps it.\n')

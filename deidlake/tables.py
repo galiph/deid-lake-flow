@@ -4,7 +4,8 @@ columns approved and left, free text, the map, the deid and the checks. And the 
     1. map      the deid map of its schema again (review.build_map), from the approvals
     2. check    the map against the profile of the real data (handoff.check_lines): a BLOCK line stops here
     3. deid     the table into the lake (Spark NLP for Healthcare, the licence of config.yaml)
-    4. verify   row counts, a scan of the not-PHI columns for values that still look like PHI, the joins
+    4. compare  COMPARE_ROWS rows read again and deidentified the same way: per column the share that changed
+    5. verify   row counts, a scan of the not-PHI columns for values that still look like PHI, the joins
 
 Ported from the original tool's tables page. The result of each step goes to <work_dir>/board/results/<table>.json
 (names, counts and flags; no values). Import after deidlake.config.apply().
@@ -15,6 +16,8 @@ import glob
 import json
 import os
 import time
+
+COMPARE_ROWS = 1000
 
 
 def _result_path(work_dir, key):
@@ -111,7 +114,8 @@ def data(work_dir: str, running: dict[str, str] | None = None) -> dict:
 
 
 def run_table(name: str, work_dir: str, license_file: str, start_spark, say=print) -> str:
-    """map -> check -> deid -> verify for one table; returns the result ("ok", "blocked", "verify BLOCK", "failed: ...")"""
+    """map -> check -> deid -> compare -> verify for one table; returns the result ("ok", "blocked", "verify BLOCK", "failed: ...")"""
+    import board
     import deid
     import handoff
     import lake
@@ -124,11 +128,12 @@ def run_table(name: str, work_dir: str, license_file: str, start_spark, say=prin
 
     def end(result, **more):
         res.update(more, result=result, finished=time.strftime("%Y-%m-%d %H:%M:%S"))
+        res["problems"] = board.problems(res)
         write_result(work_dir, key, res)
         say(f"result: {result}")
         return result
 
-    say("1/4 map: the deid map of the schema, from the approvals")
+    say("1/5 map: the deid map of the schema, from the approvals")
     review.build_map(work_dir=work_dir, schema=f"{db}.{schema}")
     todo = [t for t in deid.load_maps(work_dir, {f"{db}.{schema}": [table]}) if t[:3] == key]
     if not todo:
@@ -139,7 +144,7 @@ def run_table(name: str, work_dir: str, license_file: str, start_spark, say=prin
         return end("failed: the table has a free_text column: it waits for the free text step",
                    free_text=sorted(c for c, e in table_map.items() if e in review.TEXT_ENTITIES))
 
-    say("2/4 check: the map against the profile of the real data")
+    say("2/5 check: the map against the profile of the real data")
     lines = handoff.check_lines(work_dir, tables={key})
     flagged = [{"column": l["column"], "flag": l["flag"], "why": l["why"]} for l in lines if l["flag"]]
     res["check"] = {"columns": len(lines), "block": sum(l["flag"] == "BLOCK" for l in flagged),
@@ -151,7 +156,7 @@ def run_table(name: str, work_dir: str, license_file: str, start_spark, say=prin
     if res["check"]["block"]:
         return end("blocked")
 
-    say("3/4 deid")
+    say("3/5 deid")
     if not license_file or not os.path.exists(license_file):
         return end("failed: no licence file: upload it on the Config page")
     if not os.path.exists(deid.SHIFT_FILE):
@@ -168,7 +173,22 @@ def run_table(name: str, work_dir: str, license_file: str, start_spark, say=prin
     res["deid"]["dates_set_to_null"] = sum((st.get("dates_set_to_null") or {}).values())
     write_result(work_dir, key, res)
 
-    say("4/4 verify: row counts, a scan for values that still look like PHI, the joins")
+    say(f"4/5 compare: {COMPARE_ROWS} rows before and after deid")
+    try:
+        cmp = deid.compare(spark, f"{db}.{schema}", table, n=COMPARE_ROWS, work_dir=work_dir)
+        res["compare"] = cmp
+        if cmp:
+            say(f"    PHI columns: {cmp['phi_changed_pct']}% of {cmp['phi_cells']:,} filled cells changed; "
+                f"{len(cmp['not_changed'])} PHI columns not changed, {len(cmp['changed_without_entity'])} changed without an entity")
+            for c in cmp["columns"]:
+                say(f"    {c['column']:<40} {c['entity']:<12} " + ("all null" if c["changed_pct"] is None else f"{c['changed_pct']:5.1f}% changed")
+                    + c["note"] + (f"   <-- {c['flag']}" if c["flag"] else ""))
+    except Exception as e:    # the deid is written; the comparison is extra
+        res["compare"] = {"error": str(e)[:300]}
+        say(f"    compare failed: {str(e)[:300]}")
+    write_result(work_dir, key, res)
+
+    say("5/5 verify: row counts, a scan for values that still look like PHI, the joins")
     lines = handoff.verify_lines(work_dir, tables={key}, say=say)
     count = next((l for l in lines if l.get("table") == table and not l.get("column") and not l.get("joins_with")), {})
     flagged = [{"column": l.get("column") or "", "joins_with": l.get("joins_with") or "", "flag": l["flag"], "why": l.get("why") or ""}

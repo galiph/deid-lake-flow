@@ -741,6 +741,7 @@ def catalog(work_dir=WORK_DIR, profiles=None):
         for n in names:
             linked[n] |= names - {n}
     policy, policy_problem = read_client_policy(work_dir)
+    run_problems = _run_problems(work_dir)    # {(db, schema, table, column): "kind: why"} from the last Run on the tables page
     problems = issues(work_dir, rows)    # different entities across the tables of a name, or not PHI against the value rules
 
     items = []
@@ -765,12 +766,34 @@ def catalog(work_dir=WORK_DIR, profiles=None):
             "proposals": {tables[_key(r)[:3]]: r["proposed"] or "none" for r in rs},    # per table: what the rules propose there    # per table: the entity it has now (None = undecided)
             "evidence": [r.get("evidence") or "" for r in rs],
             "outliers": [odd(r) for r in rs],
-            "policy": [client_policy_of(policy, r) for r in rs],    # per table: masked on purpose by the client ("" = not listed)    # per table, in the order of "tables"; -1 = no tail to check yet
+            "policy": [client_policy_of(policy, r) for r in rs],
+            "run_problem": [run_problems.get(_key(r)[:3] + (r["column"],), "") for r in rs],    # per table: what the last Run of it found    # per table: masked on purpose by the client ("" = not listed)    # per table, in the order of "tables"; -1 = no tail to check yet
             "conflict": any(k not in WARNINGS for k in problems.get(column, [])), "issues": problems.get(column, []), "related": len(linked[column])})    # per table, in the order of "tables"; "" = classified before it was kept
     items.sort(key=lambda d: (d["status"] != "review", d["reason"] if d["status"] == "review" else d["proposed"], d["column"]))
     return {"tables": [{"database": d, "schema": s, "table": t} for d, s, t in tables], "items": items,
             "waiting": _waiting(work_dir, tables),
             "policy": {"columns": len(policy), "found": sum(any(p) for p in (i["policy"] for i in items)), "problem": policy_problem}}
+
+
+def _run_problems(work_dir):
+    """The columns the last Run of each table (tables page, board.py) found a problem with:
+    {(database, schema, table, column): "kind: why"}; the worst kind first when a column has several."""
+    import board
+    order = ["deid", "check BLOCK", "not changed", "verify BLOCK", "changed without an entity", "check WARN"]
+    out = {}
+    for path in glob.glob(os.path.join(work_dir, "board", "results", "*.json")):
+        try:
+            with open(path) as f:
+                res = json.load(f)
+        except (OSError, ValueError):
+            continue
+        key = tuple(os.path.basename(path)[:-5].split(".", 2))
+        if len(key) != 3:
+            continue
+        found = sorted(res.get("problems") or board.problems(res), key=lambda p: order.index(p["kind"]) if p["kind"] in order else 9)
+        for p in found:
+            out.setdefault(key + (p["column"],), f"{p['kind']}: {p['why']}")
+    return out
 
 
 def _waiting(work_dir, tables):

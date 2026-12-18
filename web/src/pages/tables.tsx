@@ -1,5 +1,5 @@
 // The tables page: every table of the review with where it stands now (refreshed every few seconds), and a Run button
-// per table: 1/4 map -> 2/4 check -> 3/4 deid -> 4/4 verify, one table at a time, as a background job.
+// per table: 1/5 map -> 2/5 check -> 3/5 deid -> 4/5 compare -> 5/5 verify, one table at a time, as a background job.
 import { Fragment, useState } from "react";
 import { api, type TableRow } from "../api";
 import { Bar, Meter, Status } from "../components/ui";
@@ -14,7 +14,7 @@ export function TablesPage() {
   const [only, setOnly] = useState("");
   const [q, setQ] = useState("");
   const run = async (t: TableRow) => {
-    if (!confirm(`Run ${t.name}: map → check → deid → verify? The table is written to the lake.`)) return;
+    if (!confirm(`Run ${t.name}: map → check → deid → compare → verify? The table is written to the lake.`)) return;
     try { await api.runTable(t.name); toast(`${t.name} started`, "ok"); reload(); reloadJobs(); } catch (e: any) { toast(e.message, "err"); }
   };
   const stop = async (job: string) => { await api.stop(job); reload(); reloadJobs(); };
@@ -41,7 +41,7 @@ export function TablesPage() {
       </div>
       {!data.tables.length && <div className="empty">No tables in the review yet: run Classify on the <a href="#/run">Run</a> page.</div>}
       <table className="grid">
-        <thead><tr><th>table</th><th>rows</th><th>approved</th><th>free text</th><th>map</th><th>deid</th><th>state</th><th>last run</th><th /></tr></thead>
+        <thead><tr><th>table</th><th>rows</th><th>approved</th><th>free text</th><th>map</th><th>deid</th><th>changed</th><th>state</th><th>last run</th><th /></tr></thead>
         <tbody>{rows.map((t) => {
           const job = t.job ? (jobs || []).find((j) => j.name === t.job) : null, r = t.result;
           return <Fragment key={t.name}>
@@ -53,14 +53,15 @@ export function TablesPage() {
               <td className="small">{t.free_text.join(", ")}</td>
               <td className={t.map === "out of date" ? "warn" : ""} title={t.map_differs.join("\n")}>{t.map}</td>
               <td className="small">{t.deid}{t.deid_rows != null ? ` · ${num(t.deid_rows)} rows` : ""}</td>
+              <td><Changed cp={r?.compare} /></td>
               <td><Status s={t.state} /></td>
               <td className="small">{job && job.status === "running" ? (job.progress ? <Bar pct={job.progress.pct} text={job.progress.text} /> : "starting…") : r ? `${r.result || ""} ${r.finished || r.started || ""}` : ""}</td>
               <td onClick={(e) => e.stopPropagation()}>
                 {t.state === "running" && t.job ? <button className="btn small" onClick={() => stop(t.job!)}>Stop</button>
-                  : <button className="btn small primary" disabled={busy || t.columns === null || !!t.left} title={t.left ? "approve every column first" : "map → check → deid → verify"} onClick={() => run(t)}>Run</button>}
+                  : <button className="btn small primary" disabled={busy || t.columns === null || !!t.left} title={t.left ? "approve every column first" : "map → check → deid → compare → verify"} onClick={() => run(t)}>Run</button>}
               </td>
             </tr>
-            {open === t.name && <tr className="sub"><td colSpan={9}><TableResult t={t} openJob={() => t.job && go(`#/jobs/${encodeURIComponent(t.job)}`)} /></td></tr>}
+            {open === t.name && <tr className="sub"><td colSpan={10}><TableResult t={t} openJob={() => t.job && go(`#/jobs/${encodeURIComponent(t.job)}`)} /></td></tr>}
           </Fragment>;
         })}</tbody>
       </table>
@@ -85,7 +86,33 @@ function TableResult({ t, openJob }: { t: TableRow; openJob: () => void }) {
       <div>last run: <b>{r.result}</b> <span className="muted">{r.started} → {r.finished || "…"}</span> {t.job && <a onClick={openJob}>log</a>}</div>
       <Flags title="check" x={r.check} />
       {r.deid && <div className="flags"><b>deid</b> {num(r.deid.rows)} rows, {r.deid.columns} columns{r.deid.dates_set_to_null ? `, ${num(r.deid.dates_set_to_null)} unreadable dates set to null` : ""}</div>}
+      <Compare cp={r.compare} />
       <Flags title="verify" x={r.verify} />
     </>}
+  </div>;
+}
+
+// compare: the share of filled PHI cells that changed on a sample of rows deidentified again (no values)
+function Changed({ cp }: { cp: any }) {
+  if (!cp) return null;
+  if (cp.error) return <span className="bad small" title={cp.error}>compare failed</span>;
+  if (cp.phi_changed_pct == null) return <span className="muted small">no PHI cells</span>;
+  const bad = cp.not_changed.length || cp.changed_without_entity.length;
+  const tip = `on ${num(cp.rows)} rows: ${num(cp.phi_changed)} of ${num(cp.phi_cells)} filled PHI cells changed`
+    + (cp.not_changed.length ? `\nNOT CHANGED: ${cp.not_changed.join(", ")}` : "")
+    + (cp.changed_without_entity.length ? `\nchanged without an entity: ${cp.changed_without_entity.join(", ")}` : "");
+  return <div className="small" title={tip}>
+    <div className={bad ? "bad" : cp.phi_changed_pct >= 99 ? "ok" : "warn"}>{cp.phi_changed_pct}% changed</div>
+    <div className="muted">{cp.phi_columns} PHI columns{cp.not_changed.length ? ` · ${cp.not_changed.length} not changed` : ""}</div>
+  </div>;
+}
+
+function Compare({ cp }: { cp: any }) {
+  if (!cp) return null;
+  if (cp.error) return <div className="flags"><b>compare</b> <span className="bad">failed: {cp.error}</span></div>;
+  return <div className="flags"><b>compare</b> <span className="muted">{num(cp.rows)} rows before and after deid:</span>{" "}
+    {cp.phi_changed_pct == null ? "no filled PHI cells" : `${cp.phi_changed_pct}% of ${num(cp.phi_cells)} filled PHI cells changed`}
+    <ul>{(cp.columns || []).map((c: any) => <li key={c.column} className={c.flag ? "bad" : ""}>
+      {c.column} <span className="muted">{c.entity}</span> {c.changed_pct == null ? "all null" : `${c.changed_pct}% changed`}{c.note}{c.flag ? ` ← ${c.flag}` : ""}</li>)}</ul>
   </div>;
 }

@@ -8,7 +8,7 @@ import { Chip, Meter } from "../components/ui";
 import { HUE, num, useApp } from "../util";
 
 const QUICK: [string, string][] = [["ok", "o"], ["none", "n"], ["id", "i"], ["masked", "m"], ["name", "a"], ["timestamp", "t"], ["phone", "h"], ["free_text", "f"]];
-const TABS: [string, string][] = [["todo", "To decide"], ["done", "Decided"], ["model", "By model"], ["auto", "Automatic"], ["ok", "Approved"], ["conflict", "Conflicts"], ["all", "All"]];
+const TABS: [string, string][] = [["todo", "To decide"], ["done", "Decided"], ["model", "By model"], ["auto", "Automatic"], ["ok", "Approved"], ["conflict", "Conflicts"], ["run", "Run problem"], ["all", "All"]];
 const FROM: Record<string, string> = { approval: "approved", decision: "your decision", table: "this table only", gold: "hand-made map", model: "model", rules: "rules" };
 const EVIDENCE: Record<string, string> = { values: "values seen", masked: "masked (*****, all 0, one date)", empty: "no values", "": "not known", unknown: "not profiled" };
 const ISSUE: Record<string, string> = {
@@ -68,7 +68,9 @@ export function ReviewPage() {
     return top ? top[0] : approved(it) ? it.approved : final(it);
   };
   const inTable = (it: Item) => (table === null ? mine(it).length > 0 : it.tables.includes(table));
-  const inTab = (it: Item) => tab === "all" || (tab === "model" ? byModel(it) && !approved(it) : tab === "conflict" ? it.conflict : kind(it) === tab);
+  // the last Run of a table on the Tables page (map, check, deid, compare, verify) found a problem with this column
+  const runProblem = (it: Item) => (it.run_problem || []).find((p, i) => p && inView(it.tables[i])) || "";
+  const inTab = (it: Item) => tab === "all" || (tab === "run" ? !!runProblem(it) : tab === "model" ? byModel(it) && !approved(it) : tab === "conflict" ? it.conflict : kind(it) === tab);
   const shown = items.filter((it) => inTable(it) && (!q || it.column.toUpperCase().includes(q.toUpperCase())) && (it.column === column || inTab(it)));
   const current = items.find((it) => it.column === column && inTable(it)) || null;
   const scope = table !== null && tables[table] ? tkey(tables[table]) : schema;
@@ -192,7 +194,7 @@ export function ReviewPage() {
         <div className="pane">
           <div className="tools">
             <div className="seg">{TABS.map(([k, label]) => {
-              const n = items.filter((it) => inTable(it) && (k === "all" || (k === "model" ? byModel(it) && !approved(it) : k === "conflict" ? it.conflict : kind(it) === k))).length;
+              const n = items.filter((it) => inTable(it) && (k === "all" || (k === "run" ? !!runProblem(it) : k === "model" ? byModel(it) && !approved(it) : k === "conflict" ? it.conflict : kind(it) === k))).length;
               return <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{label} {n}</button>;
             })}</div>
             <input type="search" placeholder="search columns" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -212,6 +214,7 @@ export function ReviewPage() {
                 }}>
                 <b>{it.column}
                   {it.conflict && <span className="weak">≠ {it.issues.find((k) => k !== "rules_ok" && k !== "mixed") || "related"}</span>}
+                  {runProblem(it) && <span className="weak runbad" title={`the last Run on the Tables page: ${runProblem(it)}`}>{runProblem(it).split(": ")[0]}</span>}
                   <span className="count tcount">{it.tables.length} tbl · {it.distinct_floor ? "≥" : ""}{num(it.distinct)} distinct</span>
                 </b>
                 <Chip entity={todo(it) ? null : e} approved={approved(it)} todo={todo(it)} title={todo(it) ? `proposed: ${it.proposed}` : byModel(it) ? "decided by the model" : undefined} />
@@ -220,7 +223,7 @@ export function ReviewPage() {
           </div>
         </div>
         <div className="pane detail">
-          {current ? <DetailView it={current} d={detail} tables={tables} entities={data.entities} table={table} schema={schema} inView={inView}
+          {current ? <DetailView it={current} runProblem={runProblem(current)} d={detail} tables={tables} entities={data.entities} table={table} schema={schema} inView={inView}
             approved={approved(current)} todo={todo(current)} entity={entity(current)} decide={decide} approve={approve}
             act={(b) => after(api.act({ ...b, column: current.column }))} open={(id) => go(id, current.column)} /> : <div className="empty">Choose a column.</div>}
         </div>
@@ -243,8 +246,8 @@ function Values({ title, note, rows, empty, marks, lengths }: { title: string; n
   );
 }
 
-function DetailView({ it, d, tables, entities, table, schema, inView, approved, todo, entity, decide, approve, act, open }: {
-  it: Item; d: Detail | null; tables: TableRef[]; entities: string[]; table: number | null; schema: string; inView: (id: number) => boolean;
+function DetailView({ it, runProblem, d, tables, entities, table, schema, inView, approved, todo, entity, decide, approve, act, open }: {
+  it: Item; runProblem: string; d: Detail | null; tables: TableRef[]; entities: string[]; table: number | null; schema: string; inView: (id: number) => boolean;
   approved: boolean; todo: boolean; entity: string | null; decide: (e: string) => void; approve: (c: string[], undo?: boolean, everywhere?: boolean) => void;
   act: (b: Record<string, any>) => void; open: (id: number | null) => void;
 }) {
@@ -262,6 +265,7 @@ function DetailView({ it, d, tables, entities, table, schema, inView, approved, 
       <div className="title"><h2>{it.column}</h2><Chip entity={todo ? null : entity} approved={approved} todo={todo} /></div>
       <div className="meta">{it.type} · up to {num(it.distinct)} distinct · {it.tables.length} table(s) · {it.status === "review" ? "needs a decision" : "classified automatically"}</div>
       {it.comment && <div className="comment">{it.comment}</div>}
+      {runProblem && <div className="weaknote runbad">The last Run on the <a href="#/tables">Tables</a> page: {runProblem}</div>}
       {it.issues.filter((k) => k !== "related" || it.conflict).map((k) => (
         <div key={k} className={k === "rules_ok" ? "meta" : "weaknote"}>{ISSUE[k] || k}
           {k === "approval" && <span> <button className="btn small" onClick={() => act({ action: "old_approvals", keep: true })}>Keep the approvals</button>

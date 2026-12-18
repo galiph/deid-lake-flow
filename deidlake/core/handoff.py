@@ -538,6 +538,19 @@ def check(work_dir=WORK_DIR, say=print):
     return path
 
 
+# value shapes (profiler: letters -> A/a, digits -> 9) of year-months, which deid reads (deid.YEAR_MONTH_FORMS)
+YEAR_MONTH_SHAPE = re.compile(r"^(9999[-/.]?99|9999[-/.]9|99?[-/.]9999|(Aaa|AAA|aaa)[-/ ]9999|9999[-/ ](Aaa|AAA|aaa))$")
+
+
+def _year_month_share(prof, non_null):
+    """The share of a column's values shaped like a year-month, from its most frequent shapes."""
+    try:
+        shapes = json.loads(prof.get("shapes") or "[]")
+    except ValueError:
+        return 0
+    return sum(n for s, n in shapes if s and YEAR_MONTH_SHAPE.match(s)) / max(non_null, 1)
+
+
 def check_lines(work_dir=WORK_DIR, tables=None):
     """
     Compare the map with what the profile of the real data saw (profile() and classify() first).
@@ -596,7 +609,7 @@ def check_lines(work_dir=WORK_DIR, tables=None):
                     why = "map says not PHI, the values look like free text"
                 if why:    # a decision we approved stands: only a warning (clear PHI values above still BLOCK)
                     flag, why = ("WARN", f"{why} ({APPROVED_NOTE})") if _approved_not_phi(approved, key + (r["column"],)) else ("BLOCK", why)
-        elif ours in ("date", "timestamp") and nn and shares["date"] + shares["timestamp"] < 0.5 and r["proposed"] not in ("date", "timestamp"):
+        elif ours in ("date", "timestamp") and nn and shares["date"] + shares["timestamp"] + _year_month_share(prof, nn) < 0.5 and r["proposed"] not in ("date", "timestamp"):
             flag, why = "WARN", "map says a date, but most values are not ISO dates (deid stops on too many unreadable dates)"
         if not flag and line["our_seen"] in ("empty", "masked") and line["prod_seen"] == "values":
             flag, why = "WARN", f"decided on {line['our_seen']} values; the real data has values: look again"

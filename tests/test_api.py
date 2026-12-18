@@ -50,3 +50,16 @@ def test_flow(client):
     assert all(t["map"] == "up to date" for t in tables)
     detail = client.get("/api/review/detail", params={"column": todo[0]}).json()
     assert detail["head"] and detail["tables"]
+
+    # a finished Run whose compare found a PHI column not changed: marked on the review page (no values in it)
+    t = tables[0]
+    col = next(i["column"] for i in items if t["id"] in i["tables"])
+    sys.path.insert(0, str(ROOT / "deidlake" / "core"))
+    import board
+    from deidlake import config
+    from deidlake.tables import write_result
+    res = {"result": "ok", "compare": {"columns": [{"column": col, "entity": "masked", "changed_pct": 0.0, "note": "", "flag": "NOT CHANGED"}]}}
+    res["problems"] = board.problems(res)
+    write_result(config.load()["work_dir"], (t["database"], t["schema"], t["table"]), res)
+    item = next(i for i in client.get("/api/review/items").json()["items"] if i["column"] == col)
+    assert item["run_problem"][item["tables"].index(t["id"])].startswith("not changed: masked")

@@ -27,7 +27,7 @@ The source warehouse is read with the Snowflake connector (`deidlake/core/connec
 | Page | What it does |
 |---|---|
 | **Review** | Left: the tables with how many columns are approved. Middle: the column names of the chosen table, schema or all tables, by tab (to decide, decided, by model, automatic, approved, conflicts). Right: the chosen column: the proposal and why, suggestions, a decision row (keys `o n i m a t h f`, `p` approve, `↑ ↓` column, `← →` table), head / tail / longest values, shapes, and one line per table (click a table's proposal to decide it for that table only). **Build map** writes the maps. |
-| **Tables** | Every table with where it stands now (approved, free text, map up to date or not, deid, state), refreshed every few seconds. **Run** starts map → check → deid → verify for one table as a background job; the row shows its progress and, opened, the check and verify flags. |
+| **Tables** | Every table with where it stands now (approved, free text, map up to date or not, deid, state), refreshed every few seconds. **Run** starts map → check → deid → compare → verify for one table as a background job; the row shows its progress and the share of PHI cells the deid changed and, opened, the check, compare and verify results. |
 | **Run** | Every step as a card with its settings (from its `stage.yaml`) and Start; its jobs below. |
 | **Jobs** | Every job with its status, progress, result and live log; Stop. |
 | **Config** | The paths, `config.yaml` as text, and the secrets: licence upload, Snowflake settings, the date shift. Secrets are written to the app home's `secrets/` (mode 600) and never sent back to the page. |

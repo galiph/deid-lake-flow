@@ -13,7 +13,8 @@ steps with jobs and stages.
 - [x] Stages: discover, profile, classify, rare values (tails), build map, check, deid, verify, run table.
 - [x] Review page: tables, tabs, column list with bulk approve, detail (proposal, suggestions, decisions for all /
       schema / table, keys, approve, head / tail / longest / shapes, lines per table).
-- [x] Tables page: live state per table, Run (map → check → deid → verify) one table at a time, check / verify flags.
+- [x] Tables page: live state per table, Run (map → check → deid → compare → verify) one table at a time, check / compare / verify results;
+      the problems of the last Run marked on the review page.
 - [x] Run, Jobs, Config pages (licence upload, Snowflake settings, date shift, config.yaml).
 - [x] Never drop: `drop` decisions refused; an old `drop` becomes `masked` in the map; deid stops on a `drop`.
 - [x] `tools/make_demo.py`: a fake work dir to try it end to end.

@@ -78,6 +78,20 @@ def date_rules(day_first=False):
 
 DATE_ONLY = (r"^(\d{4}-\d{2}-\d{2})[ T]\d{2}:\d{2}:\d{2}$", "$1")    # for a column decided as "date": drop the time
 
+# Year-month values ("2020-01", "202001", "01/2020", "Jan-2020", "2020 JAN"): read as the 1st of the month, shifted
+# like any date, then written back as a year-month in the same form. A helper column COLUMN__ym holds each value's form.
+YM_HELPER = "__ym"
+_YEAR = r"((?:18|19|20)\d{2})"
+_MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
+YEAR_MONTH_FORMS = [    # (form, pattern on the trimmed value, the month number from the match, the year from the match)
+    ("YM", f"^{_YEAR}(0[1-9]|1[0-2])$", 2, 1),                                    # 202001
+    ("Y-M", f"^{_YEAR}([-/.])(0[1-9]|1[0-2])$", 3, 1),                            # 2020-01 2020/01 2020.01
+    ("Y-m", f"^{_YEAR}([-/.])([1-9])$", 3, 1),                                    # 2020-1
+    ("M-Y", f"^(0[1-9]|1[0-2])([-/.])" + _YEAR + "$", 1, 3),                      # 01/2020 01-2020
+    ("m-Y", f"^([1-9])([-/.])" + _YEAR + "$", 1, 3),                              # 1/2020
+    ("Mon-Y", r"^([A-Za-z]{3})([-/ ])" + _YEAR + "$", 1, 3),                      # Jan-2020 JAN 2020
+    ("Y-Mon", f"^{_YEAR}([-/ ])" + r"([A-Za-z]{3})$", 3, 1)]                      # 2020-Jan
+
 
 def _clean_dates(df, columns, day_first, date_only=(), ready=()):
     """
@@ -99,7 +113,7 @@ def _clean_dates(df, columns, day_first, date_only=(), ready=()):
     if not columns:
         return df, {}
     for c in columns:
-        value = F.trim(F.col(c))
+        df, value = _year_month_in(df, c)
         for pattern, replacement in date_rules(day_first) + ([DATE_ONLY] if c in date_only else []):
             value = F.regexp_replace(value, pattern, replacement)
         df = df.withColumn(c, value)
@@ -110,6 +124,57 @@ def _clean_dates(df, columns, day_first, date_only=(), ready=()):
     for c in columns:
         df = df.withColumn(c, F.when(bad(c), F.lit(None)).otherwise(F.col(c)))
     return df, report
+
+
+def _year_month_in(df, c):
+    """
+    The column's value with its year-months as the 1st of the month ("2020-01" -> "2020-01-01"), and the
+    df with the helper column c + YM_HELPER: the form of each year-month ("Y-M|-|Mon"), null for other values.
+    """
+    from pyspark.sql import functions as F
+
+    value, form, iso = F.trim(F.col(c)), F.lit(None).cast("string"), None
+    month_of = lambda m: F.lpad(m, 2, "0")
+    for name, pattern, mi, yi in reversed(YEAR_MONTH_FORMS):    # the first form that matches wins
+        hit = value.rlike(pattern)
+        month, year = F.regexp_extract(value, pattern, mi), F.regexp_extract(value, pattern, yi)
+        sep = F.regexp_extract(value, pattern, 2) if "-" in name else F.lit("")
+        if "Mon" in name:    # the case of the name is kept: Jan / JAN / jan
+            case = F.when(month == F.upper(month), "U").when(month == F.lower(month), "L").otherwise("T")
+            number = F.lit(None).cast("string")
+            for i, mon in enumerate(_MONTHS, 1):
+                number = F.when(F.upper(month) == mon, f"{i:02d}").otherwise(number)
+            hit, month = hit & number.isNotNull(), number
+        else:
+            case = F.lit("")
+        form = F.when(hit, F.concat_ws("|", F.lit(name), sep, case)).otherwise(form)
+        new = F.concat_ws("-", year, month_of(month), F.lit("01"))
+        iso = F.when(hit, new).otherwise(iso if iso is not None else value)
+    return df.withColumn(c + YM_HELPER, form), iso
+
+
+def _year_months_back(df):
+    """After the shift: each year-month written back in its own form from the shifted date; the helper columns go."""
+    from pyspark.sql import functions as F
+
+    for helper in [h for h in df.columns if h.endswith(YM_HELPER) and h[:-len(YM_HELPER)] in df.columns]:
+        c, form = helper[:-len(YM_HELPER)], F.col(helper)
+        name, sep, case = (F.split(form, r"\|").getItem(i) for i in range(3))
+        shifted = F.col(c).cast("string")
+        year, month = F.substring(shifted, 1, 4), F.substring(shifted, 6, 2)
+        mon = F.date_format(F.to_date(F.substring(shifted, 1, 10)), "MMM")
+        mon = F.when(case == "U", F.upper(mon)).when(case == "L", F.lower(mon)).otherwise(mon)
+        unpadded = F.col(c).cast("string").substr(6, 2).cast("int").cast("string")
+        back = (F.when(name == "YM", F.concat(year, month))
+                .when(name == "Y-M", F.concat(year, sep, month))
+                .when(name == "Y-m", F.concat(year, sep, unpadded))
+                .when(name == "M-Y", F.concat(month, sep, year))
+                .when(name == "m-Y", F.concat(unpadded, sep, year))
+                .when(name == "Mon-Y", F.concat(mon, sep, year))
+                .when(name == "Y-Mon", F.concat(year, sep, mon)))
+        readable = shifted.rlike(r"^\d{4}-\d{2}-\d{2}")
+        df = df.withColumn(c, F.when(form.isNotNull() & readable, back).otherwise(F.col(c))).drop(helper)
+    return df
 
 
 def age_years(value):
@@ -351,7 +416,7 @@ def deid_table(spark, db, schema, table, table_map, days, seconds, work_dir=WORK
         if too_many:
             raise RuntimeError(f"age columns with too many unreadable values (column: count): {too_many}")
         kept_map = {c: (("masked" if free_text == "mask" else "") if e == "free_text" else e) for c, e in kept_map.items()}
-        _obfuscate(spark, df, kept_map, days, seconds, seed).write.mode("overwrite").parquet(out)
+        _year_months_back(_obfuscate(spark, df, kept_map, days, seconds, seed)).write.mode("overwrite").parquet(out)
         spark.catalog.clearCache()
 
         written = row_count(out)
@@ -480,16 +545,9 @@ def _form(value):
     return "null" if value is None else re.sub(r"[A-Za-z]", "A", re.sub(r"\d", "9", value))[:40]
 
 
-@connection.old_call
-def preview(spark, schema, table, days=None, seconds=None, n=20, show_values=False, work_dir=WORK_DIR,
-            seed=10, free_text="skip", day_first=False):
-    """
-    Try the map of one table on n rows; nothing is written to the lake.
-    Prints, per column, its entity and the share of rows that changed. A column without an entity
-    ("none") must read "kept as it is"; 0% on a column with an entity means it is NOT deidentified.
-    show_values=True also prints before / after values (PHI: do not screenshot).
-    A table that waits because of free_text columns is tried without those columns.
-    """
+def _sample(spark, schema, table, days, seconds, n, work_dir, seed, free_text, day_first):
+    """The map of one table tried on n rows from Snowflake, nothing written: a dict with the rows before and
+    after (pandas, PHI: stays in this process), or None for an empty table."""
     import snowflake.connector
     from pyspark.sql import functions as F
 
@@ -510,8 +568,7 @@ def preview(spark, schema, table, days=None, seconds=None, n=20, show_values=Fal
             keep, kept_map, dropped = _columns(cur, db, schema, table, table_map, free_text)
             rows = unload(cur, db, schema, table, raw, keep, limit=n)
         if not rows:
-            print("the table is empty")
-            return
+            return None
         _small_parts(spark)
         df = spark.read.parquet(raw)
         types = {f.name: f.dataType.simpleString() for f in df.schema.fields}
@@ -520,41 +577,96 @@ def preview(spark, schema, table, days=None, seconds=None, n=20, show_values=Fal
         df, ages = _clean_ages(df, [c for c, e in kept_map.items() if e == "age"])
         text_columns = {c for c, e in kept_map.items() if e == "free_text"}
         kept_map = {c: (("masked" if free_text == "mask" else "") if e == "free_text" else e) for c, e in kept_map.items()}
-        names = df.columns
+        names = [c for c in df.columns if not c.endswith(YM_HELPER)]
         as_text = lambda c: F.hex(F.col(c)) if types[c] == "binary" else F.col(c).cast("string")    # bytes are compared as hex
         df = df.select(names + [as_text(c).alias(f"{c}__before") for c in names])
-        out = _obfuscate(spark, df, kept_map, days, seconds, seed)
+        out = _year_months_back(_obfuscate(spark, df, kept_map, days, seconds, seed))
         types_out = {f.name: f.dataType.simpleString() for f in out.schema.fields}
         pdf = out.toPandas()
     finally:
         shutil.rmtree(raw, ignore_errors=True)
+    return {"db": db, "schema": schema, "table": table, "rows": rows, "names": names, "kept_map": kept_map, "dropped": dropped,
+            "notes": notes, "waits": waits, "text_columns": text_columns, "dates": dates, "ages": ages, "types": types,
+            "types_out": types_out, "pdf": pdf}
 
+
+def _column_result(t, c):
+    """One column of a _sample: the share of its filled rows that changed, and notes on how they look (no values)."""
     text = lambda s: [_as_text(v) for v in s.tolist()]
-    if waits:
-        print(f"{table}: {rows} rows, {len(names)} columns tried. NOT WRITTEN BY deid() YET: it has {len(notes)} free_text "
+    kept_map, dates, ages, types, types_out = t["kept_map"], t["dates"], t["ages"], t["types"], t["types_out"]
+    before, after = text(t["pdf"][f"{c}__before"]), text(t["pdf"][c])
+    filled = [(b, a) for b, a in zip(before, after) if b is not None]
+    differ = [(b, a) for b, a in filled if not _same_value(b, a)]
+    changed = 100 * len(differ) / len(filled) if filled else None
+    flag = "NOT CHANGED" if kept_map[c] and changed is not None and changed == 0 else "CHANGED WITHOUT AN ENTITY" if differ and not kept_map[c] else ""
+    note = f", {dates[c][0]} unreadable dates" if dates.get(c, [0])[0] else ""
+    if c in ages:
+        note += f", {ages[c][0]} unreadable ages, {ages[c][2]} from months/weeks/days"
+    if types_out.get(c) != types[c]:
+        note += f", type {types[c]} -> {types_out.get(c)}"
+    if kept_map[c] and 0 < len(differ) < len(filled):    # some rows came through as they were: how do those look?
+        same = Counter(_form(b) or "(empty)" for b, a in filled if _same_value(b, a))
+        note += f"; {sum(same.values())} rows unchanged, looking like " + ", ".join(f"{k!r} x{n}" for k, n in same.most_common(4))
+    if c in t["text_columns"]:
+        note += "   (free text: the whole value is masked for now)" if kept_map[c] else "   (free text, written as it is)"
+    if differ and not kept_map[c]:    # no entity, and still not the same: show how the values look, not the values
+        note += f"   <-- CHANGED WITHOUT AN ENTITY, looks like {_form(differ[0][0])!r} -> {_form(differ[0][1])!r}"
+    return {"column": c, "entity": "free_text" if c in t["text_columns"] else kept_map[c] or "none", "filled": len(filled),
+            "changed": len(differ), "changed_pct": None if changed is None else round(changed, 1), "flag": flag, "note": note,
+            "pairs": filled}
+
+
+@connection.old_call
+def compare(spark, schema, table, n=1000, days=None, seconds=None, work_dir=WORK_DIR, seed=10, free_text="skip", day_first=False):
+    """
+    How much deid changes in one table, on n rows read again from Snowflake and deidentified the same way
+    (same map, shift and seed; nothing written): per column the share of filled rows that changed, and for
+    all of it the share of the filled cells of the PHI columns that changed and stayed the same.
+    Counts and value shapes only. Returns a dict (None for an empty table).
+    """
+    t = _sample(spark, schema, table, days, seconds, n, work_dir, seed, free_text, day_first)
+    if t is None:
+        return None
+    cols = [{k: v for k, v in _column_result(t, c).items() if k != "pairs"} for c in t["names"]]
+    phi = [c for c in cols if c["entity"] != "none"]
+    filled, changed = sum(c["filled"] for c in phi), sum(c["changed"] for c in phi)
+    plain = [c for c in cols if c["entity"] == "none"]
+    return {"rows": t["rows"], "columns": cols,
+            "phi_columns": len(phi), "phi_cells": filled, "phi_changed": changed,
+            "phi_changed_pct": round(100 * changed / filled, 1) if filled else None,
+            "plain_columns": len(plain), "plain_cells": sum(c["filled"] for c in plain),
+            "plain_changed": sum(c["changed"] for c in plain),
+            "not_changed": [c["column"] for c in cols if c["flag"] == "NOT CHANGED"],
+            "changed_without_entity": [c["column"] for c in cols if c["flag"] == "CHANGED WITHOUT AN ENTITY"]}
+
+
+@connection.old_call
+def preview(spark, schema, table, days=None, seconds=None, n=20, show_values=False, work_dir=WORK_DIR,
+            seed=10, free_text="skip", day_first=False):
+    """
+    Try the map of one table on n rows; nothing is written to the lake.
+    Prints, per column, its entity and the share of rows that changed. A column without an entity
+    ("none") must read "kept as it is"; 0% on a column with an entity means it is NOT deidentified.
+    show_values=True also prints before / after values (PHI: do not screenshot).
+    A table that waits because of free_text columns is tried without those columns.
+    """
+    t = _sample(spark, schema, table, days, seconds, n, work_dir, seed, free_text, day_first)
+    if t is None:
+        print("the table is empty")
+        return
+    if t["waits"]:
+        notes = t["notes"]
+        print(f"{table}: {t['rows']} rows, {len(t['names'])} columns tried. NOT WRITTEN BY deid() YET: it has {len(notes)} free_text "
               f"columns ({', '.join(notes[:8])}{', ...' if len(notes) > 8 else ''}) and waits until free text can be deidentified.")
     else:
-        print(f"{table}: {rows} rows, {len(names)} columns kept, {len(dropped)} dropped {dropped}")
-    for c in names:
-        before, after = text(pdf[f"{c}__before"]), text(pdf[c])
-        filled = [(b, a) for b, a in zip(before, after) if b is not None]
-        differ = [(b, a) for b, a in filled if not _same_value(b, a)]
-        changed = 100 * len(differ) / len(filled) if filled else None
-        mark = "" if not kept_map[c] or changed is None or changed > 0 else "   <-- NOT CHANGED"
-        result = "all null" if changed is None else f"{changed:5.0f}% changed" if kept_map[c] or differ else "kept as it is"
-        note = f", {dates[c][0]} unreadable dates" if dates.get(c, [0])[0] else ""
-        if c in ages:
-            note += f", {ages[c][0]} unreadable ages, {ages[c][2]} from months/weeks/days"
-        if types_out.get(c) != types[c]:
-            note += f", type {types[c]} -> {types_out.get(c)}"
-        if kept_map[c] and 0 < len(differ) < len(filled):    # some rows came through as they were: how do those look?
-            same = Counter(_form(b) or "(empty)" for b, a in filled if _same_value(b, a))
-            note += f"; {sum(same.values())} rows unchanged, looking like " + ", ".join(f"{k!r} x{n}" for k, n in same.most_common(4))
-        if c in text_columns:
-            note += "   (free text: the whole value is masked for now)" if kept_map[c] else "   (free text, written as it is)"
-        if differ and not kept_map[c]:    # no entity, and still not the same: show how the values look, not the values
-            note += f"   <-- CHANGED WITHOUT AN ENTITY, looks like {_form(differ[0][0])!r} -> {_form(differ[0][1])!r}"
-        print(f"  {c:<40} {'free_text' if c in text_columns else kept_map[c] or 'none':<12} {result}{note}{mark}")
-        if show_values and kept_map[c]:
-            for b, a in filled[:n]:
+        print(f"{table}: {t['rows']} rows, {len(t['names'])} columns kept, {len(t['dropped'])} dropped {t['dropped']}")
+    for c in t["names"]:
+        r = _column_result(t, c)
+        kept = t["kept_map"][c]
+        result = ("all null" if r["changed_pct"] is None else f"{r['changed_pct']:5.0f}% changed" if kept or r["changed"]
+                  else "kept as it is")
+        mark = "   <-- NOT CHANGED" if r["flag"] == "NOT CHANGED" else ""
+        print(f"  {c:<40} {r['entity'] if r['entity'] == 'free_text' else kept or 'none':<12} {result}{r['note']}{mark}")
+        if show_values and kept:
+            for b, a in r["pairs"][:n]:
                 print(f"      {b[:40]:<40} -> {(a or 'null')[:40]}")

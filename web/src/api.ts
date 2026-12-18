@@ -23,7 +23,7 @@ export interface Item {
   column: string; status: "review" | "auto"; decision: string; by: string; proposed: string; reason: string; source: string;
   comment: string; type: string; distinct: number; distinct_floor: boolean; tables: number[]; gold_tables: number[];
   approved_tables: number[]; approved: string | null; approved_as: Record<string, string>; now_as: Record<string, string | null>;
-  proposals: Record<string, string>; evidence: string[]; outliers: number[]; policy: string[]; conflict: boolean; issues: string[];
+  proposals: Record<string, string>; evidence: string[]; outliers: number[]; policy: string[]; run_problem?: string[]; conflict: boolean; issues: string[];
   related: number; suggest: { llm?: { entity: string; confidence: number; reason: string }; learned?: { entity: string; p: number }; gold?: { entity: string; tables: number; mixed?: boolean } };
 }
 export interface Items { tables: TableRef[]; items: Item[]; waiting: [string, string][]; entities: string[]; empty?: boolean;

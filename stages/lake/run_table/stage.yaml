@@ -6,5 +6,6 @@ snowflake: true
 fields:
   - {key: table, label: "table (MY_DB.MY_SCHEMA.MY_TABLE)", type: table, default: "", required: true}
 blurb: >
-  One table end to end: 1/4 map (its schema's map again, from the approvals), 2/4 check (a BLOCK stops here),
-  3/4 deid into the lake, 4/4 verify. The Tables page starts it with its Run button; the result is shown there.
+  One table end to end: 1/5 map (its schema's map again, from the approvals), 2/5 check (a BLOCK stops here),
+  3/5 deid into the lake, 4/5 compare (1000 rows
+  before and after: the share of PHI cells that changed), 5/5 verify. The Tables page starts it with its Run button; the result is shown there.
