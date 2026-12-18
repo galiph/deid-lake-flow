@@ -49,14 +49,14 @@ deidlake/
   understand/     source.py (Snowflake / DuckDB / SQLAlchemy), scan.py, relations.py, graph.py, store.py
   core/           the deid logic (catalog, profiler, classify, review, map, deid, checks, lake): see below
 stages/           one folder per step: stage.yaml (label, settings form, text), run.py (the job), progress.py
-web/              React + TypeScript (vite, built with bun or npm by run.sh; web/dist is not in git)
+web/              React-style TypeScript on Preact (vite); web/dist, the built app, is in git: no Node needed to run
 tools/
   make_demo.py    a fake DuckDB database (invented tables and values) to try the app without a real one
   sync_core.py    copy the core modules from the original flat tool and apply this repo's patches
 config.default.yaml, run.sh, Dockerfile, docker-compose.yml, environment.yml
 ```
 
-The app home (`DEIDLAKE_HOME`, default this folder, `/data` in Docker) holds `config.yaml`, `work/` (catalog, profiles,
+The app home (`DEIDLAKE_HOME`, default `~/deid-home`, made on the first start; `/data` in Docker) holds `config.yaml`, `work/` (catalog, profiles,
 review files, decisions, maps, results), `lake/` (the deidentified tables), `runs/` (jobs) and `secrets/`. The work dir
 holds names, counts and values of the real data: keep the app home on the machine that holds the data.
 
@@ -70,6 +70,12 @@ python tools/make_demo.py          # a DuckDB file of five invented tables; conf
 ```
 
 Deid needs Spark NLP for Healthcare and a licence; without them a table's Run stops at step 3 with a clear message.
+
+## On the machine that holds the data
+
+[docs/VM.md](docs/VM.md): from zero, step by step: `git clone` this repository, `pip install -r requirements.txt` into the
+Python with Spark NLP for Healthcare, check the machine with `python -m deidlake.doctor`, `./run.sh`. The data goes to
+new folders under `~/deid-home`, outside the code: a `git pull` updates the app and never touches them.
 
 ## Install with Docker
 
@@ -91,10 +97,10 @@ pip install "spark-nlp==$PUBLIC_VERSION" "spark-nlp-jsl==$JSL_VERSION" pyspark -
 ./run.sh
 ```
 
-`run.sh` builds the web app on the first start (bun if installed, else npm); `BUILD=1 ./run.sh` builds it again. For a
-machine without internet, make a bundle where you can build (`tools/pack.sh` -> `deid-lake-flow-<commit>.tar.gz`,
-the code with the built `web/dist`), copy it over and unpack it: `run.sh` then finds `web/dist` and builds nothing. For web development: `cd web && bun install && bun run dev` (port
-5173, API proxied to 8765).
+The built web app (`web/dist`) is in the repository, so `run.sh` builds nothing. After a change in `web/src`, build it
+again (`cd web && npm install && npm run build`, or `BUILD=1 ./run.sh`) and commit `web/dist` with the change. For a
+machine without internet, `tools/pack.sh` makes `deid-lake-flow-<commit>.tar.gz` (the committed code) to copy over. For
+web development: `cd web && npm install && npm run dev` (port 5173, API proxied to 8765).
 
 ## Security
 

@@ -1,6 +1,7 @@
 """Load config.yaml, resolve its paths, and hand them to the core modules.
 
-Everything the app keeps lives in one folder, the app home: DEIDLAKE_HOME (default: the app folder itself; /data in
+Everything the app keeps lives in one folder, the app home: DEIDLAKE_HOME (default: ~/deid-home, made on the first start,
+outside the code folder so that a git pull never touches it; /data in
 Docker). It holds config.yaml (written from config.default.yaml on the first start), work/ (catalog, profiles, the review
 files, maps, check results: names, counts and value samples of the real data, so the home must stay on the machine that
 holds the data), lake/ (the deidentified tables), runs/ (one folder per job), secrets/ (licence, Snowflake settings, the
@@ -19,7 +20,7 @@ from pathlib import Path
 import yaml
 
 APP_DIR = Path(__file__).resolve().parents[1]
-HOME = Path(os.environ.get("DEIDLAKE_HOME") or APP_DIR).expanduser().resolve()
+HOME = Path(os.environ.get("DEIDLAKE_HOME") or "~/deid-home").expanduser().resolve()
 os.environ["DEIDLAKE_HOME"] = str(HOME)                       # ${DEIDLAKE_HOME} in config values, and for the jobs
 DEFAULT_CONFIG = Path(os.environ.get("DEIDLAKE_CONFIG") or HOME / "config.yaml")
 TEMPLATE = APP_DIR / "config.default.yaml"

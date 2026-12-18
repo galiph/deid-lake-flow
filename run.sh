@@ -4,10 +4,10 @@
 #   PORT=8800 ./run.sh           another port
 #   BUILD=1 ./run.sh             build the web app again (bun, else npm); else only when web/dist is missing
 #   PY=/path/to/python ./run.sh  the Python with Spark NLP for Healthcare (else config.yaml `python:`, else python3)
-#   DEIDLAKE_HOME=/data/deid ./run.sh   keep config, work dir, lake, jobs and secrets there (default: this folder)
+#   DEIDLAKE_HOME=/data/deid ./run.sh   keep config, work dir, lake, jobs and secrets there (default: ~/deid-home)
 set -euo pipefail
 cd "$(dirname "$0")"
-CFG="${DEIDLAKE_HOME:-.}/config.yaml"
+CFG="${DEIDLAKE_HOME:-$HOME/deid-home}/config.yaml"
 if [ -z "${PY:-}" ] && [ -f "$CFG" ]; then
   PY="$(sed -n 's/^python: *["'"'"']\{0,1\}\([^ #"'"'"']*\).*/\1/p' "$CFG" | head -1)"
 fi
