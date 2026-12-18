@@ -1,0 +1,160 @@
+// The Understand page: a database nobody has explained, read from its catalog, profiles and relations
+// (Scan / Discover + Profile, then Relations). What the tables are (roles), how they hang together (relations with
+// their evidence), and where the patient is (roots, the tree). A person confirms or rejects; everything else follows.
+import { Fragment, useState } from "react";
+import { api, type URelation, type URoot, type UTable, type Understand } from "../api";
+import { Bar, JobLine, Panel } from "../components/ui";
+import { num, useApp, usePoll } from "../util";
+
+const ROLE_HUE: Record<string, number> = { hub: 215, event: 270, detail: 190, bridge: 35, lookup: 130, alone: 0 };
+const ROLE_TIP: Record<string, string> = {
+  hub: "pointed to by two tables or more: a thing the database is about",
+  event: "points somewhere and has a date: something that happened to a thing",
+  detail: "points somewhere, no date",
+  bridge: "points to two tables or more and holds little else",
+  lookup: "a code list: pointed to, points nowhere, small",
+  alone: "no relation found (yet)",
+};
+const short = (k: string) => k.split(".").slice(-1)[0];
+const col = (x: string[]) => `${x[2]}.${x[3]}`;
+const pct = (x: number | null) => (x === null || x === undefined ? "–" : `${(x * 100).toFixed(x < 0.1 ? 1 : 0)}%`);
+
+function Role({ r }: { r: string }) {
+  return <span className="chip" style={{ ["--h" as any]: ROLE_HUE[r] ?? 0 }} title={ROLE_TIP[r]}>{r}</span>;
+}
+
+type Filter = "accepted" | "check" | "misleading" | "all";
+
+export function UnderstandPage() {
+  const { jobs, reloadJobs, toast, cfg } = useApp();
+  const [d, reload] = usePoll(api.understand, 5000);
+  const [filter, setFilter] = useState<Filter>("accepted");
+  const [open, setOpen] = useState<string | null>(null);
+  const act = async (body: Record<string, any>) => {
+    try { const r = await api.understandAct(body); toast(r.message, "ok"); reload(); } catch (e: any) { toast(e.message, "err"); }
+  };
+  const start = async (stage: string) => {
+    try { await api.start(stage, {}); toast(`${stage} started`, "ok"); reloadJobs(); } catch (e: any) { toast(e.message, "err"); }
+  };
+  if (!d) return <div className="page"><div className="empty">Loading…</div></div>;
+  const job = (step: string) => (jobs || []).find((j) => j.step === step && j.status === "running");
+  const snow = d.source.kind === "snowflake";
+  const g = d.graph;
+  const accepted = (r: URelation) => r.said === "confirmed" || (r.said !== "rejected" && r.best && r.confidence >= d.accept);
+  const misleading = (r: URelation) => r.evidence.includes("values differ");
+  const check = (r: URelation) => !accepted(r) && !misleading(r) && r.said !== "rejected";
+  const shown = d.relations.filter((r) => filter === "all" || (filter === "accepted" ? accepted(r) : filter === "check" ? check(r) : misleading(r)));
+  const counts: Record<Filter, number> = { accepted: d.relations.filter(accepted).length, check: d.relations.filter(check).length,
+    misleading: d.relations.filter(misleading).length, all: d.relations.length };
+  const byKey: Record<string, UTable> = Object.fromEntries((g?.tables || []).map((t) => [t.key, t]));
+
+  return (
+    <div className="page understand">
+      <div className="title">
+        <h2>Understand</h2>
+        <span className={`chip ${d.source.ready ? "" : "warnchip"}`} title={d.source.where || ""}>{d.source.kind}{d.source.ready ? "" : ": not set up"}</span>
+        <span className="muted">{num(d.catalog)} tables in the catalog, {num(d.profiled)} profiled
+          {d.made ? ` · relations of ${d.made}: ${num(d.stats.pairs)} candidate pairs, ${num(d.stats.tested)} value tests` : " · no relations yet"}
+          {d.stats.skipped ? `, ${num(d.stats.skipped)} over the budget` : ""}{d.stats.errors ? `, ${d.stats.errors} failed` : ""}</span>
+        <span className="grow" />
+        {snow ? <a className="btn" href="#/run/discover">Discover + Profile (Run page)</a>
+          : <button className="btn" disabled={!!job("scan") || !d.source.ready} onClick={() => start("scan")}>{job("scan") ? "scanning…" : "Scan"}</button>}
+        <button className="btn primary" disabled={!!job("relations") || !d.catalog} onClick={() => start("relations")}>{job("relations") ? "finding…" : "Find relations"}</button>
+      </div>
+      {["scan", "relations"].map((s) => job(s) && <JobLine key={s} j={job(s)!} />)}
+      {!d.source.ready && <div className="weaknote">Set the source in config.yaml (<code>source:</code> kind, path or url_file) on the <a href="#/config">Config</a> page{cfg?.source?.kind === "sqlalchemy" ? ", and its URL there" : ""}.</div>}
+      {!d.catalog && <div className="empty">No catalog yet: {snow ? "run Discover and Profile on the Run page" : "press Scan"}, then Find relations.</div>}
+
+      {g && <div className="cols">
+        <div>
+          <Roots g={g} act={act} />
+          <Panel title="From the patient" right={<span className="muted small">{g.edges} relations in use</span>}>
+            {!g.roots.patient.current ? <div className="muted">No patient root yet: find relations, then choose one.</div> : <>
+              <div className="tree">
+                <div className="lvl0"><b>{short(g.roots.patient.current.table)}</b> <Role r={byKey[g.roots.patient.current.table]?.role || "hub"} />
+                  <span className="muted small"> {num(byKey[g.roots.patient.current.table]?.rows)} rows · key {g.roots.patient.current.column}</span></div>
+                {g.tree.map((n) => (
+                  <div key={n.table} style={{ paddingLeft: 18 * n.level }} className="node">
+                    <span className="muted">└ </span><b>{short(n.table)}</b> <Role r={byKey[n.table]?.role || "alone"} />
+                    <span className="muted small"> {num(byKey[n.table]?.rows)} rows · {n.via} → {short(n.parent)}.{n.to}</span>
+                  </div>))}
+              </div>
+              {g.unreached.length > 0 && <div className="small" style={{ marginTop: 8 }}>
+                <span className="muted">Not linked to the patient ({g.unreached.length}): </span>
+                {g.unreached.map((k) => <span key={k} className="nowrap">{short(k)} <Role r={byKey[k]?.role || "alone"} /> </span>)}
+              </div>}
+            </>}
+          </Panel>
+        </div>
+        <div>
+          <Panel title="Relations" right={<div className="seg">{(["accepted", "check", "misleading", "all"] as Filter[]).map((f) =>
+            <button key={f} className={filter === f ? "on" : ""} onClick={() => setFilter(f)}
+              title={f === "check" ? "found but not sure: confirm or reject" : f === "misleading" ? "the names agree, the values do not" : ""}>
+              {f === "check" ? "to check" : f === "misleading" ? "names mislead" : f} {counts[f]}</button>)}</div>}>
+            {!shown.length ? <div className="muted">None.</div> :
+              <table className="grid"><thead><tr><th>column</th><th /><th>points to</th><th>evidence</th><th>values found</th><th>confidence</th><th /></tr></thead>
+                <tbody>{shown.map((r) => <tr key={r.id} className={r.said === "rejected" ? "muted" : ""}>
+                  <td><b>{col(r.child)}</b></td><td className="muted">→</td><td>{col(r.parent)}</td>
+                  <td>{r.evidence.map((e) => <span key={e} className={`chip ${e === "values differ" ? "warnchip" : "gray"}`} title={e === "name" ? r.hint_why : ""}>{e}</span>)}
+                    {r.error && <span className="bad small" title={r.error}> test failed</span>}</td>
+                  <td className="small" title={r.tried ? `${num(r.tried)} distinct values of ${col(r.child)} tried` : r.bound ? "more distinct values than the key holds: at most this share" : ""}>
+                    {r.declared && r.containment === null ? "declared" : (r.bound ? "≤ " : "") + pct(r.containment)}</td>
+                  <td><Bar pct={r.confidence} text={r.confidence.toFixed(2)} />{!r.best && r.confidence > 0 && <span className="muted small"> alternative</span>}</td>
+                  <td className="nowrap">
+                    <button className={`btn small ${r.said === "confirmed" ? "primary" : ""}`} title="confirm" onClick={() => act({ action: "relation", id: r.id, decision: r.said === "confirmed" ? null : "confirmed" })}>✓</button>{" "}
+                    <button className={`btn small ${r.said === "rejected" ? "danger" : ""}`} title="reject" onClick={() => act({ action: "relation", id: r.id, decision: r.said === "rejected" ? null : "rejected" })}>✗</button>
+                  </td></tr>)}</tbody></table>}
+          </Panel>
+        </div>
+      </div>}
+
+      {g && <Panel title="Tables" right={<span className="muted small">role: what the relations say it is; set your own where it is wrong</span>}>
+        <table className="grid"><thead><tr><th>table</th><th>rows</th><th>cols</th><th>role</th><th>pointed to by</th><th>points to</th><th>reach</th><th>person columns</th><th>dates</th><th>description</th></tr></thead>
+          <tbody>{g.tables.map((t) => <Fragment key={t.key}>
+            <tr className={open === t.key ? "pick" : ""} onClick={() => setOpen(open === t.key ? null : t.key)}>
+              <td><span className="muted">{t.database}.{t.schema}.</span><b>{t.table}</b>{t.level !== null && <span className="muted small"> · level {t.level}</span>}</td>
+              <td className="n">{num(t.rows)}</td><td className="n">{t.columns}</td>
+              <td onClick={(e) => e.stopPropagation()}>
+                <select value={t.said.role || ""} onChange={(e) => act({ action: "table", table: t.key, role: e.target.value || null })} title={ROLE_TIP[t.role]}>
+                  <option value="">{t.role} (found)</option>{d.roles.map((r) => <option key={r} value={r}>{r}</option>)}</select></td>
+              <td className="n">{t.in}</td><td className="n">{t.out}</td><td className="n">{t.reach}</td>
+              <td className="small">{t.person.join(", ")}</td><td className="small">{t.dates.join(", ")}</td>
+              <td className="small muted">{t.said.description || ""}</td>
+            </tr>
+            {open === t.key && <tr className="sub"><td colSpan={10}><TableNotes t={t} act={act} /></td></tr>}
+          </Fragment>)}</tbody></table>
+      </Panel>}
+    </div>
+  );
+}
+
+function Roots({ g, act }: { g: NonNullable<Understand["graph"]>; act: (b: Record<string, any>) => void }) {
+  return <Panel title="Roots" right={<span className="muted small">what the deid and the patient tree start from</span>}>
+    {(["patient", "visit"] as const).map((which) => {
+      const r = g.roots[which];
+      return <div key={which} className="root">
+        <div><b>{which}</b>: {r.current ? <><b>{short(r.current.table)}</b>{r.current.column ? `.${r.current.column}` : ""} <span className="muted small">
+          {r.chosen ? "chosen" : "suggested"}{r.chosen ? "" : ` · ${r.current.why}`}</span></> : <span className="muted">none found</span>}
+          {r.chosen && <> <button className="btn small" onClick={() => act({ action: "root", which, table: null })}>back to the suggestion</button></>}</div>
+        {r.current && !r.chosen && <button className="btn small" onClick={() => act({ action: "root", which, table: r.current!.table, column: r.current!.column })}>Confirm</button>}
+        {r.suggested.filter((s: URoot) => s.table !== r.current?.table).length > 0 &&
+          <div className="small muted">{r.chosen ? "suggested: " : "or: "}{r.suggested.filter((s: URoot) => s.table !== r.current?.table).map((s: URoot) =>
+            <span key={s.table} className="nowrap"><a onClick={() => act({ action: "root", which, table: s.table, column: s.column })} title={s.why}>
+              use {short(s.table)}{s.column ? `.${s.column}` : ""}</a>{" · "}</span>)}</div>}
+      </div>;
+    })}
+  </Panel>;
+}
+
+function TableNotes({ t, act }: { t: UTable; act: (b: Record<string, any>) => void }) {
+  const [text, setText] = useState(t.said.description || "");
+  return <div className="result">
+    <div className="small"><span className="muted">pointed to by:</span> {t.children.map(short).join(", ") || "–"} · <span className="muted">points to:</span> {t.parents.map(short).join(", ") || "–"}
+      {t.key_column && <> · <span className="muted">key most pointed at:</span> {t.key_column}</>}</div>
+    <label className="field"><span>What this table is (your words; kept across runs)</span>
+      <textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="one row per ..." /></label>
+    <button className="btn small primary" onClick={() => act({ action: "table", table: t.key, description: text })}>Save</button>{" "}
+    <button className="btn small" onClick={() => act({ action: "root", which: "patient", table: t.key, column: t.key_column })}>Use as patient root</button>{" "}
+    <button className="btn small" onClick={() => act({ action: "root", which: "visit", table: t.key, column: t.key_column })}>Use as visit root</button>
+  </div>;
+}

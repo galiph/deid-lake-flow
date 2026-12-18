@@ -131,3 +131,14 @@ pre.log { background: #0a0c10; border: 1px solid var(--line); border-radius: 6px
 .toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 6px; z-index: 10; }
 .toast { background: var(--bg3); border: 1px solid var(--line); padding: 8px 12px; border-radius: 6px; max-width: 420px; }
 .toast.ok { border-color: #2a7a57; } .toast.err { border-color: #7a2a2a; color: #ffb3b3; }
+
+/* understand page */
+.understand .title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.understand .title h2 { margin: 0; }
+.understand .panel { margin-bottom: 12px; }
+.understand .root { padding: 4px 0 6px; border-bottom: 1px solid var(--line); } .understand .root:last-child { border-bottom: 0; }
+.understand .tree .node, .understand .tree .lvl0 { padding: 2px 0; }
+.understand a { cursor: pointer; }
+.nowrap { white-space: nowrap; }
+.btn.danger { background: #4a2020; border-color: var(--red); }
+.understand .cols > div { flex: 1 1 480px; min-width: 0; }

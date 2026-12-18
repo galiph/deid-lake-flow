@@ -44,3 +44,5 @@ web/dist/
 web/package-lock.json
 web/bun.lock
 *.tar.gz
+/demo/
+*.duckdb

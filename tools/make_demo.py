@@ -1,15 +1,23 @@
-"""A fake work dir to try the app without Snowflake or real data: a catalog and profiles of three invented tables
-(MY_DB.MY_SCHEMA.PATIENT, ENCOUNTER, LAB_RESULT) whose values are made up here. Then run Classify (Run page) and the
-review and tables pages have something to show.
+"""A fake database to try the app without real data: a DuckDB file of invented tables whose values are made up here,
+and the app home's config.yaml pointed at it (source: duckdb). Then its catalog and profiles are written (as the Scan
+step would), so the Understand, Run, Review and Tables pages have something to show at once.
 
     DEIDLAKE_HOME=/tmp/deid-demo python tools/make_demo.py      # then: DEIDLAKE_HOME=/tmp/deid-demo ./run.sh
 
-It writes into the work dir of DEIDLAKE_HOME's config.yaml only; it stops if that work dir has a catalog already.
+The tables (MY_DB.MY_SCHEMA):
+    PATIENT       one row per person (names, birth date, ...)
+    ENCOUNTER     visits: PATIENT_ID -> PATIENT, DEPT_CD -> DEPT (no key declared: found from names and values)
+    LAB_RESULT    results: ENCOUNTER_ID -> ENCOUNTER (a declared foreign key); its PATIENT_ID is not a patient id
+                  at all (the name misleads: the values say so)
+    DEPT          a code list
+    T_0412        names that say nothing: its C2 holds patient ids (only the values can tell)
+
+It writes into DEIDLAKE_HOME only; it stops if the work dir has a catalog already (--force writes over it).
 """
 from __future__ import annotations
 
-import json
 import random
+import re
 import sys
 from pathlib import Path
 
@@ -17,15 +25,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from deidlake import config as C  # noqa: E402
 
 cfg = C.load()
-C.apply(cfg)
-import discover  # noqa: E402
-import profiler  # noqa: E402
-import pyarrow as pa  # noqa: E402
-import pyarrow.parquet as pq  # noqa: E402
-
 work = Path(cfg["work_dir"])
 if (work / "catalog" / "tables.parquet").exists() and "--force" not in sys.argv:
     sys.exit(f"{work} has a catalog already: not touched (--force writes over it)")
+
+import duckdb  # noqa: E402
+import pandas as pd  # noqa: E402
+
 rnd = random.Random(7)
 FIRST = ["Alex", "Sam", "Robin", "Kim", "Lee", "Jordan", "Casey", "Drew", "Avery", "Quinn"]
 LAST = ["Roe", "Doe", "Smith", "Stone", "Lake", "Field", "Brook", "Hill", "Wood", "Marsh"]
@@ -40,66 +46,80 @@ def ts():
     return f"{date()} {rnd.randint(0, 23):02d}:{rnd.randint(0, 59):02d}:00"
 
 
-# table -> rows, [(column, type, comment, value maker)]
-TABLES = {
-    "PATIENT": (1200, [
-        ("PATIENT_ID", "NUMBER", "", lambda: str(rnd.randint(100000, 999999))),
-        ("FIRST_NAME", "TEXT", "given name", lambda: rnd.choice(FIRST)),
-        ("LAST_NAME", "TEXT", "", lambda: rnd.choice(LAST)),
-        ("BIRTH_DT", "DATE", "", date),
-        ("ZIP_CODE", "TEXT", "", lambda: f"{rnd.randint(10000, 99999)}"),
-        ("STATUS_CD", "TEXT", "", lambda: rnd.choice(["A", "I", "P"])),
-        ("PREFERRED_CONTACT", "TEXT", "", lambda: rnd.choice(["555-01%02d-%04d" % (rnd.randint(0, 99), rnd.randint(0, 9999)), "mail", "none"])),
-    ]),
-    "ENCOUNTER": (5400, [
-        ("ENCOUNTER_ID", "NUMBER", "", lambda: str(rnd.randint(10**7, 10**8))),
-        ("PATIENT_ID", "NUMBER", "", lambda: str(rnd.randint(100000, 999999))),
-        ("ADMIT_DTTM", "TIMESTAMP_NTZ", "", ts),
-        ("LOCATION", "TEXT", "unit of the stay", lambda: rnd.choice(["WARD 1", "WARD 2", "ER", "ICU"])),
-        ("VISIT_TYPE", "TEXT", "", lambda: rnd.choice(["inpatient", "outpatient", "emergency"])),
-        ("NOTE_TEXT", "TEXT", "free text note", lambda: f"Seen by Dr {rnd.choice(LAST)} on {date()}, stable."),
-    ]),
-    "LAB_RESULT": (20000, [
-        ("RESULT_ID", "NUMBER", "", lambda: str(rnd.randint(10**8, 10**9))),
-        ("ENCOUNTER_ID", "NUMBER", "", lambda: str(rnd.randint(10**7, 10**8))),
-        ("RESULT_VALUE", "TEXT", "", lambda: f"{rnd.uniform(0, 200):.1f}"),
-        ("UNITS", "TEXT", "", lambda: rnd.choice(["mg/dL", "mmol/L", "%"])),
-        ("PERFORMED_DT", "DATE", "", date),
-        ("ORDERING_PROVIDER", "TEXT", "", lambda: f"{rnd.choice(LAST)}, {rnd.choice(FIRST)}"),
-    ]),
+patients = rnd.sample(range(100000, 999999), 1200)
+depts = [f"D{i:02d}" for i in range(1, 26)]
+encounters = rnd.sample(range(10**7, 10**8), 5400)
+data = {
+    "DEPT": pd.DataFrame({"DEPT_CD": depts, "DEPT_NAME": [f"Department {i}" for i in range(1, 26)]}),
+    "PATIENT": pd.DataFrame({
+        "PATIENT_ID": patients,
+        "FIRST_NAME": [rnd.choice(FIRST) for _ in patients],
+        "LAST_NAME": [rnd.choice(LAST) for _ in patients],
+        "BIRTH_DT": [date() for _ in patients],
+        "ZIP_CODE": [f"{rnd.randint(10000, 99999)}" for _ in patients],
+        "STATUS_CD": [rnd.choice(["A", "I", "P"]) for _ in patients],
+        "PREFERRED_CONTACT": [rnd.choice(["555-01%02d-%04d" % (rnd.randint(0, 99), rnd.randint(0, 9999)), "mail", "none"]) for _ in patients]}),
+    "ENCOUNTER": pd.DataFrame({
+        "ENCOUNTER_ID": encounters,
+        "PATIENT_ID": [rnd.choice(patients) for _ in encounters],
+        "DEPT_CD": [rnd.choice(depts) for _ in encounters],
+        "ADMIT_DTTM": [ts() for _ in encounters],
+        "LOCATION": [rnd.choice(["WARD 1", "WARD 2", "ER", "ICU"]) for _ in encounters],
+        "VISIT_TYPE": [rnd.choice(["inpatient", "outpatient", "emergency"]) for _ in encounters],
+        "NOTE_TEXT": [f"Seen by Dr {rnd.choice(LAST)} on {date()}, stable." for _ in encounters]}),
+    "LAB_RESULT": pd.DataFrame({
+        "RESULT_ID": rnd.sample(range(10**8, 10**9), 20000),
+        "ENCOUNTER_ID": [rnd.choice(encounters) for _ in range(20000)],
+        "PATIENT_ID": [rnd.randint(100000, 999999) for _ in range(20000)],
+        "RESULT_VALUE": [f"{rnd.uniform(0, 200):.1f}" for _ in range(20000)],
+        "UNITS": [rnd.choice(["mg/dL", "mmol/L", "%"]) for _ in range(20000)],
+        "PERFORMED_DT": [date() for _ in range(20000)],
+        "ORDERING_PROVIDER": [f"{rnd.choice(LAST)}, {rnd.choice(FIRST)}" for _ in range(20000)]}),
+    "T_0412": pd.DataFrame({
+        "C1": range(1, 3001),
+        "C2": [rnd.choice(patients) for _ in range(3000)],
+        "C3": [date() for _ in range(3000)],
+        "C4": [rnd.choice(["X1", "X2", "X3", "X4"]) for _ in range(3000)]}),
 }
-SHAPE = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "A" * 26 + "a" * 26 + "9" * 10)
+DDL = {
+    "DEPT": "DEPT_CD VARCHAR PRIMARY KEY, DEPT_NAME VARCHAR",
+    "PATIENT": "PATIENT_ID INTEGER, FIRST_NAME VARCHAR, LAST_NAME VARCHAR, BIRTH_DT DATE, ZIP_CODE VARCHAR, STATUS_CD VARCHAR, "
+               "PREFERRED_CONTACT VARCHAR",
+    "ENCOUNTER": "ENCOUNTER_ID BIGINT PRIMARY KEY, PATIENT_ID INTEGER, DEPT_CD VARCHAR, ADMIT_DTTM TIMESTAMP, LOCATION VARCHAR, "
+                 "VISIT_TYPE VARCHAR, NOTE_TEXT VARCHAR",
+    "LAB_RESULT": "RESULT_ID BIGINT, ENCOUNTER_ID BIGINT REFERENCES ENCOUNTER(ENCOUNTER_ID), PATIENT_ID INTEGER, "
+                  "RESULT_VALUE VARCHAR, UNITS VARCHAR, PERFORMED_DT DATE, ORDERING_PROVIDER VARCHAR",
+    "T_0412": "C1 INTEGER, C2 INTEGER, C3 DATE, C4 VARCHAR",
+}
 
+path = Path(cfg["_home"]) / "demo" / f"{DB}.duckdb"
+path.parent.mkdir(parents=True, exist_ok=True)
+path.unlink(missing_ok=True)
+con = duckdb.connect(str(path))
+con.execute(f"CREATE SCHEMA {SCHEMA}")
+for name in ("DEPT", "PATIENT", "ENCOUNTER", "LAB_RESULT", "T_0412"):
+    con.register("frame", data[name])
+    con.execute(f"CREATE TABLE {SCHEMA}.{name} ({DDL[name]})")
+    con.execute(f"INSERT INTO {SCHEMA}.{name} SELECT * FROM frame")
+    con.unregister("frame")
+con.execute(f"COMMENT ON COLUMN {SCHEMA}.PATIENT.FIRST_NAME IS 'given name'")
+con.execute(f"COMMENT ON COLUMN {SCHEMA}.ENCOUNTER.NOTE_TEXT IS 'free text note'")
+con.close()
 
-def counts(values):
-    c = {}
-    for v in values:
-        c[v] = c.get(v, 0) + 1
-    return sorted(c.items(), key=lambda kv: -kv[1])
+# the app home's config.yaml: read this database
+cfg_path = Path(cfg["_path"])
+text = cfg_path.read_text()
+text = re.sub(r"(?m)^(  kind:) *snowflake\b", r"\1 duckdb", text, count=1)
+text = re.sub(r'(?m)^(  path:) *""', rf"\1 {path}", text, count=1)
+cfg_path.write_text(text)
+cfg = C.load(cfg_path)
+C.apply(cfg)
 
+import discover  # noqa: E402
+from deidlake.understand import scan, source  # noqa: E402
 
-tables, columns = [], []
-for t, (n, cols) in TABLES.items():
-    tables.append({"database": DB, "schema": SCHEMA, "table": t, "table_type": "BASE TABLE", "rows": n, "bytes": n * 80,
-                   "simple_name": True, "deid_done": False})
-    prof = []
-    for i, (c, typ, comment, make) in enumerate(cols, 1):
-        columns.append({"database": DB, "schema": SCHEMA, "table": t, "column": c, "position": i, "data_type": typ,
-                        "max_length": None if typ != "TEXT" else 200, "comment": comment})
-        vals = [make() for _ in range(min(n, 3000))]
-        top = counts(vals)
-        det = {d: sum(1 for v in vals if __import__("re").fullmatch(rx, v)) for d, rx in profiler.DETECTORS.items()}
-        lens = [len(v) for v in vals]
-        p = {"database": DB, "schema": SCHEMA, "table": t, "column": c, "data_type": typ, "position": i, "scanned": len(vals),
-             "sampled": False, "non_null": len(vals), "distinct": len(top), "len_min": min(lens), "len_max": max(lens),
-             "n_space": sum(" " in v for v in vals), "n_rtf": 0, **{f"n_{d}": k for d, k in det.items()},
-             "len_avg": sum(lens) / len(lens), "top": json.dumps(top[:profiler.TOP_N]),
-             "shapes": json.dumps(counts([v.translate(SHAPE) for v in vals])[:profiler.SHAPE_N])}
-        prof.append(p)
-    path = Path(profiler.profile_path(str(work), {"database": DB, "schema": SCHEMA, "table": t}))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    pq.write_table(pa.Table.from_pylist(prof, schema=profiler.PROFILE_SCHEMA), path)
-(work / "catalog").mkdir(parents=True, exist_ok=True)
-pq.write_table(pa.Table.from_pylist(tables, schema=discover.TABLE_SCHEMA), work / "catalog" / "tables.parquet")
-pq.write_table(pa.Table.from_pylist(columns, schema=discover.COLUMN_SCHEMA), work / "catalog" / "columns.parquet")
-print(f"fake catalog and profiles of {len(tables)} tables, {len(columns)} columns in {work}; now run Classify (Run page)")
+src = source.open_source(cfg)
+n_tables, n_columns = scan.scan(src, cfg["work_dir"], discover.selector(C.scope(cfg)), say=lambda *a: None)
+src.close()
+print(f"fake database {path} ({n_tables} tables, {n_columns} columns), its catalog and profiles in {work}; "
+      "now run Classify and Relations (Run page)")

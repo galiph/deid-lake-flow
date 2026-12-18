@@ -8,4 +8,5 @@ pyarrow
 pandas
 openpyxl                        # a client policy file as .xlsx (optional)
 snowflake-connector-python      # the Snowflake steps: Discover, Profile, Rare values, Deid, Verify
-duckdb                          # the lake as one DuckDB file of views (optional)
+duckdb                          # the lake as one DuckDB file of views; a DuckDB source; the demo
+sqlalchemy                      # a source that is not Snowflake or DuckDB (plus its driver: psycopg, pyodbc, ...)

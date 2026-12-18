@@ -12,7 +12,7 @@ export interface StageSpec { label: string; group: string; icon: string; blurb: 
 export interface Config {
   path: string; home: string; work_dir: string; lake_dir: string; runs_dir: string; python: string; raw: string; scope: Record<string, string[]>;
   check: { name: string; value: string; exists: boolean | null }[];
-  license: { path: string; present: boolean; keys: string[] }; connection: { path: string; names: string[] }; shift: { path: string; present: boolean };
+  license: { path: string; present: boolean; keys: string[] }; connection: { path: string; names: string[] }; shift: { path: string; present: boolean }; source: { kind: string; where: string | null; ready: boolean };
   stages: Record<string, StageSpec>; groups: { key: string; label: string; stages: string[] }[];
 }
 export interface System { host: string; cpus: number; cpu_pct: number; ram_used_gb: number; ram_total_gb: number }
@@ -45,6 +45,28 @@ export interface TableRow {
 }
 export interface Tables { tables: TableRow[]; made: string; license_found: boolean; shift: boolean }
 
+export interface URelation {
+  id: string; child: string[]; parent: string[]; confidence: number; evidence: string[]; containment: number | null; tried: number | null;
+  hint_why: string; best: boolean; declared?: boolean; child_distinct: number; parent_distinct: number; error?: string; untested?: boolean;
+  bound: boolean; said: "confirmed" | "rejected" | null;
+}
+export interface URoot { table: string; column: string | null; score?: number; why: string }
+export interface UTable {
+  key: string; database: string; schema: string; table: string; rows: number | null; columns: number; role: string; in: number; out: number;
+  reach: number; dates: string[]; person: string[]; key_column: string | null; parents: string[]; children: string[]; level: number | null;
+  said: { role?: string; description?: string };
+}
+export interface Understand {
+  source: { kind: string; where: string | null; ready: boolean }; catalog: number; profiled: number; made: string | null;
+  stats: { pairs: number | null; tested: number | null; skipped: number | null; errors: number | null };
+  relations: URelation[]; accept: number; roles: string[]; min_containment: number;
+  graph: null | {
+    tables: UTable[]; edges: number; unreached: string[];
+    roots: Record<"patient" | "visit", { chosen: URoot | null; current: URoot | null; suggested: URoot[] }>;
+    tree: { table: string; level: number; parent: string; via: string | null; to: string | null }[];
+  };
+}
+
 async function req<T>(method: string, url: string, body?: any): Promise<T> {
   const r = await fetch(url, { method, headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body) });
@@ -72,4 +94,7 @@ export const api = {
   act: (body: Record<string, any>) => req<{ message: string }>("POST", "/api/review/action", body),
   tables: () => req<Tables>("GET", "/api/tables"),
   runTable: (table: string) => req<Job>("POST", "/api/tables/run", { table }),
+  understand: () => req<Understand>("GET", "/api/understand"),
+  understandAct: (body: Record<string, any>) => req<{ message: string }>("POST", "/api/understand/action", body),
+  saveSourceUrl: (url: string) => req<{ message: string }>("PUT", "/api/config/source_url", { url }),
 };

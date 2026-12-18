@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { ConfigPage } from "./pages/config";
 import { ExplorePage } from "./pages/explore";
+import { UnderstandPage } from "./pages/understand";
 import { JobsPage } from "./pages/jobs";
 import { ReviewPage } from "./pages/review";
 import { RunPage } from "./pages/run";
@@ -18,7 +19,7 @@ function useHash() {
   return h;
 }
 
-const PAGES: [string, string, string][] = [["review", "◧", "Review"], ["tables", "▦", "Tables"], ["run", "▶", "Run"], ["jobs", "≡", "Jobs"],
+const PAGES: [string, string, string][] = [["understand", "◎", "Understand"], ["review", "◧", "Review"], ["tables", "▦", "Tables"], ["run", "▶", "Run"], ["jobs", "≡", "Jobs"],
   ["explore", "⌕", "Explore"], ["config", "⚙", "Config"]];
 
 export function App() {
@@ -41,6 +42,7 @@ export function App() {
   if (page === "tables") body = <TablesPage />;
   else if (page === "run") body = <RunPage stage={parts[1]} />;
   else if (page === "jobs") body = <JobsPage name={parts[1] ? decodeURIComponent(parts[1]) : undefined} />;
+  else if (page === "understand") body = <UnderstandPage />;
   else if (page === "explore") body = <ExplorePage />;
   else if (page === "config") body = <ConfigPage />;
   else body = <ReviewPage />;

@@ -1,0 +1,188 @@
+"""Which column points to which, for a database nobody has explained.
+
+A relation child (table, column) -> parent (table, column) means: the child's values are values of the parent, and the
+parent column is a key (its values are unique). Evidence, strongest first:
+
+    declared    the database declares the foreign key
+    values      the database compares the two columns: of up to `overlap_values` distinct child values, the share
+                the parent holds (containment); only the two counts come back
+    name        the names agree (the same column name, or <TABLE>_ID -> TABLE.ID, ...): a hint only. It orders the
+                value tests (the budget `max_pairs` goes to hinted pairs first) and adds a little to the confidence;
+                a hinted pair whose values do not match is kept and shown, because then the name misleads
+
+Candidate pairs come from the profiles: the parent must look like a key (non-null values, almost all distinct, a
+number or a short text without spaces), the child must have enough distinct values (a short code list matches by
+chance) and no more distinct values than the parent, of a type that can hold the same values.
+"""
+from __future__ import annotations
+
+import math
+import re
+import time
+
+from . import store
+
+KEYABLE = ("NUMBER", "TEXT")
+
+
+def tokens(name: str) -> list[str]:
+    name = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(name))
+    return [t for t in re.split(r"[^A-Za-z0-9]+", name.upper()) if t]
+
+
+def _singular(t: str) -> str:
+    return t[:-3] + "Y" if t.endswith("IES") and len(t) > 4 else t[:-1] if t.endswith("S") and not t.endswith("SS") and len(t) > 3 else t
+
+
+def stem(column: str, suffixes) -> list[str]:
+    """the column name without its key suffix: PATIENT_ID -> [PATIENT], ID -> []"""
+    ts = tokens(column)
+    while ts and ts[-1] in suffixes:
+        ts = ts[:-1]
+    return [_singular(t) for t in ts]
+
+
+def hint(child: tuple, parent: tuple, suffixes) -> tuple[int, str]:
+    """(0..3, why) how much the names say the child column points to the parent column"""
+    _, _, ct, cc = child
+    _, _, pt, pc = parent
+    cs, ps = stem(cc, suffixes), stem(pc, suffixes)
+    table = [_singular(t) for t in tokens(pt)]
+    if cc.upper() == pc.upper() and ps:
+        return 3, "same column name"
+    if not ps and cs and cs == table[-len(cs):]:
+        return 3, f"{cc} names the table {pt}"
+    if cs and ps and cs[-len(ps):] == ps:
+        return 2, "the names end alike"
+    return 0, ""
+
+
+def _share(p, k):
+    return (p.get(k) or 0) / max(p.get("non_null") or 0, 1)
+
+
+def _keyish(p, c, u, child=False) -> bool:
+    if c["data_type"] not in KEYABLE or not p or p.get("non_null") is None:
+        return False
+    if (p.get("non_null") or 0) < u["min_values"] or (p.get("distinct") or 0) < u["min_distinct"]:
+        return False
+    if c["data_type"] == "TEXT" and ((p.get("len_avg") or 0) > 64 or _share(p, "n_space") > 0.05):
+        return False
+    return child or (p.get("distinct") or 0) / max(p["non_null"], 1) >= u["unique"]
+
+
+def _numeric(c, p) -> bool:
+    return c["data_type"] == "NUMBER" or (c["data_type"] == "TEXT" and _share(p, "n_number") >= 0.95)
+
+
+def _more(child_p, parent_p) -> bool:
+    """the child has more distinct values than the parent: it cannot be contained in it"""
+    return (child_p.get("distinct") or 0) > (parent_p.get("distinct") or 0) * 1.1 + 10
+
+
+def _fits(child_c, child_p, parent_c, parent_p) -> bool:
+    if child_c["data_type"] != parent_c["data_type"]:
+        return _numeric(child_c, child_p) and _numeric(parent_c, parent_p)
+    if child_c["data_type"] == "TEXT":
+        lo, hi = max(child_p.get("len_min") or 0, parent_p.get("len_min") or 0), min(child_p.get("len_max") or 0, parent_p.get("len_max") or 0)
+        return lo <= hi
+    return True
+
+
+def candidates(columns: list[dict], profiles: dict, u: dict) -> list[dict]:
+    """the pairs worth a value test, hinted ones first, then by how close their distinct counts are"""
+    suffixes = set(w.upper() for w in u["words"]["key_suffix"])
+    cols = [(c, profiles.get((c["database"], c["schema"], c["table"], c["column"]))) for c in columns]
+    keys = [(c, p) for c, p in cols if _keyish(p, c, u)]
+    kids = [(c, p) for c, p in cols if _keyish(p, c, u, child=True)]
+    out = []
+    for cc, cp in kids:
+        child = (cc["database"], cc["schema"], cc["table"], cc["column"])
+        for pc, pp in keys:
+            parent = (pc["database"], pc["schema"], pc["table"], pc["column"])
+            if child == parent or not _fits(cc, cp, pc, pp):
+                continue
+            h, why = hint(child, parent, suffixes)
+            if _more(cp, pp):
+                if h == 3:    # the names say so, the counts say no: kept to show that the name misleads
+                    out.append({"child": child, "parent": parent, "hint": h, "hint_why": why, "ratio": 99, "numeric": False,
+                                "child_distinct": cp.get("distinct") or 0, "parent_distinct": pp.get("distinct") or 0,
+                                "bound": round((pp.get("distinct") or 0) / max(cp.get("distinct") or 1, 1), 4)})
+                continue
+            if child[:3] == parent[:3] and h < 2:
+                continue    # inside one table only a named self reference (PARENT_X_ID -> X_ID)
+            ratio = abs(math.log((cp.get("distinct") or 1) / max(pp.get("distinct") or 1, 1)))
+            out.append({"child": child, "parent": parent, "hint": h, "hint_why": why, "ratio": ratio,
+                        "numeric": _numeric(cc, cp) and _numeric(pc, pp),
+                        "child_distinct": cp.get("distinct") or 0, "parent_distinct": pp.get("distinct") or 0})
+    out.sort(key=lambda x: (-x["hint"], x["ratio"]))
+    return out
+
+
+def confidence(r: dict, u: dict) -> float:
+    if r.get("declared"):
+        return 1.0
+    c = r.get("containment")
+    if c is None:
+        return round(0.15 * r["hint"], 2)    # names only: at most 0.45
+    if c < u["min_containment"]:
+        return 0.0
+    size = min(1.0, math.log10(max(r["child_distinct"], 1)) / 3)    # 1000 distinct values tried: chance is out
+    return round(min(1.0, c * (0.55 + 0.45 * size) + 0.1 * r["hint"]), 2)
+
+
+def rid(child, parent) -> str:
+    return ".".join(child) + " > " + ".".join(parent)
+
+
+def find(source, work_dir: str, u: dict, declared=(), say=print) -> dict:
+    """the relations of the catalog in the work dir: {"relations": [...], "tested": n, "pairs": n, ...}"""
+    _, columns, profiles = store.catalog(work_dir)
+    pairs = candidates(columns, profiles, u)
+    found = {}
+    for child, parent in declared:
+        child, parent = tuple(child), tuple(parent)
+        found[rid(child, parent)] = {"child": child, "parent": parent, "declared": True, "hint": 3, "hint_why": "declared",
+                                     "containment": None, "tried": None, "numeric": False, "child_distinct": 0, "parent_distinct": 0}
+    for p in pairs:    # more distinct values than the key: no test needed, at most this share can match
+        if "bound" in p and rid(p["child"], p["parent"]) not in found:
+            found[rid(p["child"], p["parent"])] = dict(p, containment=p["bound"], tried=None)
+    pairs = [p for p in pairs if "bound" not in p]
+    todo = [p for p in pairs if rid(p["child"], p["parent"]) not in found][:u["max_pairs"]]
+    skipped = max(0, len(pairs) - len(found) - len(todo))
+    t0, errors = time.time(), 0
+    for i, p in enumerate(todo, 1):
+        if i == 1 or i % 25 == 0 or i == len(todo):
+            print(f"{i}/{len(todo)} overlap", flush=True)
+        try:
+            tried, hit = source.overlap(p["child"], p["parent"], u["overlap_values"], p["numeric"])
+            p.update(tried=tried, containment=round(hit / tried, 4) if tried else None)
+        except Exception as e:
+            errors += 1
+            p.update(tried=None, containment=None, error=str(e)[:200])
+        if (p.get("containment") or 0) >= u["min_containment"] or p["hint"] >= 2:
+            found[rid(p["child"], p["parent"])] = p
+    for p in pairs[len(todo):]:
+        if p["hint"] >= 3 and rid(p["child"], p["parent"]) not in found:
+            found[rid(p["child"], p["parent"])] = dict(p, containment=None, tried=None, untested=True)
+    rels = []
+    for k, r in found.items():
+        r = dict(r, id=k, child=list(r["child"]), parent=list(r["parent"]))
+        r["confidence"] = confidence(r, u)
+        r["evidence"] = (["declared"] if r.get("declared") else []) + \
+                        (["values"] if (r.get("containment") or 0) >= u["min_containment"] else []) + (["name"] if r["hint"] else [])
+        if r.get("containment") is not None and r["containment"] < u["min_containment"]:
+            r["evidence"].append("values differ")
+        rels.append(r)
+    best = {}
+    for r in rels:    # one child column, several parents: the best one is the relation, the others alternatives
+        c = tuple(r["child"])
+        if r["confidence"] > best.get(c, (None, -1))[1]:
+            best[c] = (r["id"], r["confidence"])
+    for r in rels:
+        r["best"] = best[tuple(r["child"])][0] == r["id"] and r["confidence"] > 0
+    rels.sort(key=lambda r: (-r["confidence"], r["id"]))
+    say(f"{len(pairs)} candidate pairs, {len(todo)} value tests in {time.time() - t0:.0f}s"
+        + (f", {skipped} over the budget" if skipped else "") + (f", {errors} failed" if errors else "")
+        + f"; {sum(r['best'] for r in rels)} relations")
+    return {"relations": rels, "pairs": len(pairs), "tested": len(todo), "skipped": skipped, "errors": errors}

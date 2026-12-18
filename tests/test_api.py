@@ -1,4 +1,5 @@
-"""API smoke test against a fake work dir (tools/make_demo.py): review actions, never drop, the tables page, a job.
+"""API smoke test against the fake database of tools/make_demo.py: relations and roots, review actions, never drop,
+the tables page, a job.
 
     pip install pytest httpx && pytest -q tests
 """
@@ -31,6 +32,25 @@ def wait(client, name, timeout=60):
             return j
         time.sleep(0.25)
     raise TimeoutError(name)
+
+
+def test_understand(client):
+    """the demo database: relations from a declared key, from names + values, and from values alone (T_0412.C2)"""
+    j = client.post("/api/stages/relations/start", json={"params": {}}).json()
+    assert wait(client, j["name"])["status"] == "done"
+    d = client.get("/api/understand").json()
+    best = {r["id"] for r in d["relations"] if r["best"] and r["confidence"] >= d["accept"]}
+    p = "MY_DB.MY_SCHEMA."
+    assert {f"{p}ENCOUNTER.PATIENT_ID > {p}PATIENT.PATIENT_ID", f"{p}T_0412.C2 > {p}PATIENT.PATIENT_ID",
+            f"{p}LAB_RESULT.ENCOUNTER_ID > {p}ENCOUNTER.ENCOUNTER_ID", f"{p}ENCOUNTER.DEPT_CD > {p}DEPT.DEPT_CD"} == best
+    assert any("values differ" in r["evidence"] and r["child"][2:] == ["LAB_RESULT", "PATIENT_ID"] for r in d["relations"])
+    g = d["graph"]
+    assert g["roots"]["patient"]["current"]["table"] == f"{p}PATIENT"
+    assert g["roots"]["visit"]["current"]["table"] == f"{p}ENCOUNTER"
+    rid = f"{p}T_0412.C2 > {p}PATIENT.PATIENT_ID"
+    client.post("/api/understand/action", json={"action": "relation", "id": rid, "decision": "rejected"})
+    assert f"{p}T_0412" in client.get("/api/understand").json()["graph"]["unreached"]
+    client.post("/api/understand/action", json={"action": "relation", "id": rid, "decision": None})
 
 
 def test_flow(client):

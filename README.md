@@ -3,6 +3,9 @@
 A web app for de-identifying the tables of a clinical data warehouse into a Parquet lake, column by column, with
 [Spark NLP for Healthcare](https://nlp.johnsnowlabs.com/):
 
+0. **Understand** a database nobody has explained: which column points to which (declared keys, names, and the
+   values themselves, compared inside the database), what each table is (hub, event, lookup, ...), and where the
+   patient and the visit are. A person confirms or rejects; the rest follows from it.
 1. **Discover** the databases, schemas, tables and columns (metadata only).
 2. **Profile** every column inside the database: counts, lengths, value shapes, detector hits, the most frequent
    values. Only aggregates come back; no table is downloaded.
@@ -20,18 +23,20 @@ Everything runs on the machine that holds the data; the model runs locally and n
 This repository holds **code only**: no data, no profiles, no review files, no maps, no logs, no licence key, no
 credentials and no date shift. You bring your own licence and database connection.
 
-The source warehouse is read with the Snowflake connector (`deidlake/core/connection.py`); the rest works on files.
+The source database is Snowflake (the full pipeline, deid included), a DuckDB file, or anything SQLAlchemy reaches
+(Understand, Classify and Review; deid of those comes later): `source:` in `config.yaml`.
 
 ## The pages
 
 | Page | What it does |
 |---|---|
+| **Understand** | The source and its catalog; **Scan** (DuckDB / SQLAlchemy: catalog and profiles from a sample of rows read on this machine) and **Find relations**. The patient and visit roots (suggested from the relations and the person columns; confirm or choose another), the tables as a tree from the patient, the relations with their evidence (declared, values, name), the share of values found and a confidence (confirm ✓ / reject ✗; tabs for the ones to check and for names that mislead), and every table with its role, links, person columns, dates and your description. |
 | **Review** | Left: the tables with how many columns are approved. Middle: the column names of the chosen table, schema or all tables, by tab (to decide, decided, by model, automatic, approved, conflicts). Right: the chosen column: the proposal and why, suggestions, a decision row (keys `o n i m a t h f`, `p` approve, `↑ ↓` column, `← →` table), head / tail / longest values, shapes, and one line per table (click a table's proposal to decide it for that table only). **Build map** writes the maps. |
 | **Tables** | Every table with where it stands now (approved, free text, map up to date or not, deid, state), refreshed every few seconds. **Run** starts map → check → deid → compare → verify for one table as a background job; the row shows its progress and the share of PHI cells the deid changed and, opened, the check, compare and verify results. |
 | **Run** | Every step as a card with its settings (from its `stage.yaml`) and Start; its jobs below. |
 | **Jobs** | Every job with its status, progress, result and live log; Stop. |
 | **Config** | The paths, `config.yaml` as text, and the secrets: licence upload, Snowflake settings, the date shift. Secrets are written to the app home's `secrets/` (mode 600) and never sent back to the page. |
-| **Explore** | Not ported yet: see [PLAN.md](PLAN.md). |
+| **Explore** | Not ported yet (the patient across the warehouse, the table sheet, the documents): see [PLAN.md](PLAN.md). |
 
 ## Layout
 
@@ -40,12 +45,13 @@ server/           FastAPI: the JSON API under /api and the built web app (web/di
 deidlake/
   config.py       config.yaml -> paths; hands them to the core modules
   jobs.py         background jobs: runs/<time>_<step>/ with job.json, log.txt, exit_code; own process group; stoppable
-  tables.py       the Tables page and the run of one table (map -> check -> deid -> verify)
+  tables.py       the Tables page and the run of one table (map -> check -> deid -> compare -> verify)
+  understand/     source.py (Snowflake / DuckDB / SQLAlchemy), scan.py, relations.py, graph.py, store.py
   core/           the deid logic (catalog, profiler, classify, review, map, deid, checks, lake): see below
 stages/           one folder per step: stage.yaml (label, settings form, text), run.py (the job), progress.py
 web/              React + TypeScript (vite, built with bun or npm by run.sh; web/dist is not in git)
 tools/
-  make_demo.py    a fake work dir (invented tables and values) to try the app without a database
+  make_demo.py    a fake DuckDB database (invented tables and values) to try the app without a real one
   sync_core.py    copy the core modules from the original flat tool and apply this repo's patches
 config.default.yaml, run.sh, Dockerfile, docker-compose.yml, environment.yml
 ```
@@ -57,10 +63,10 @@ holds names, counts and values of the real data: keep the app home on the machin
 ## Try it without a database
 
 ```bash
-python -m venv .venv && . .venv/bin/activate && pip install fastapi uvicorn psutil pyyaml pyarrow pandas
+python -m venv .venv && . .venv/bin/activate && pip install fastapi uvicorn psutil pyyaml pyarrow pandas duckdb
 export DEIDLAKE_HOME=/tmp/deid-demo
-python tools/make_demo.py          # three invented tables with made-up values
-./run.sh                           # http://localhost:8765 -> Run -> Classify -> Review
+python tools/make_demo.py          # a DuckDB file of five invented tables; config.yaml points at it
+./run.sh                           # http://localhost:8765 -> Understand -> Find relations; Run -> Classify -> Review
 ```
 
 Deid needs Spark NLP for Healthcare and a licence; without them a table's Run stops at step 3 with a clear message.
@@ -106,3 +112,14 @@ pages), copied by `tools/sync_core.py`, which applies this repo's patches (paths
 decisions, neutral defaults). Improvements made in the original are pulled again with the script; the pages of the
 original are replaced by `server/` and `web/`. The modules import each other by flat names (`import review`), so
 `deidlake.config.apply()` puts the folder on `sys.path`.
+
+## Understand: how relations are found
+
+The Relations step (`deidlake/understand/relations.py`) starts from the catalog and profiles. A column can be a key
+when almost all its values are distinct; another column can point to it when it has enough distinct values (a short
+code list matches anything by chance), no more than the key, and a type that can hold the same values. For each such
+pair the database is asked how many of up to 5000 distinct values of the one are in the other: two counts come back,
+no value. Pairs the names hint at are tested first (`max_pairs` per run). Declared foreign keys count as they are.
+A pair whose names agree but whose values do not is kept and shown ("names mislead"), because a name that lies is worth
+knowing before any deid. The words names are read with (patient, visit, key suffixes) are in `config.yaml`
+`understand.words`, for databases named in another language.

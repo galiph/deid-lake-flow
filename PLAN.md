@@ -17,7 +17,31 @@ steps with jobs and stages.
       the problems of the last Run marked on the review page.
 - [x] Run, Jobs, Config pages (licence upload, Snowflake settings, date shift, config.yaml).
 - [x] Never drop: `drop` decisions refused; an old `drop` becomes `masked` in the map; deid stops on a `drop`.
-- [x] `tools/make_demo.py`: a fake work dir to try it end to end.
+- [x] `tools/make_demo.py`: a fake DuckDB database (five invented tables, one with names that say nothing, one column
+      whose name misleads) to try it end to end.
+- [x] **Understand, first slice** (the app as a general tool for a database nobody has explained):
+      a source layer (Snowflake, DuckDB, SQLAlchemy); Scan (catalog and profiles of a non-Snowflake source in the
+      Discover / Profile files, so Classify and Review work on any database); Relations (declared keys, name hints,
+      value overlap measured inside the database); the graph (roles, reach, person columns, patient / visit roots, the
+      tree from the patient); decisions kept in `work/understand/decisions.json`; the Understand page.
+
+## Next: Understand
+
+The aim: open any database and, without anybody explaining it, know what its tables are, how they hang together and
+where the patient is, before a single deid decision.
+
+U1. **A draft data dictionary by the local model**: per table and column a short description from names, types, value
+    shapes, comments, counts and the relations (never a value), for a person to correct. The descriptions feed the
+    review (suggestions) and the page.
+U2. **Relations into the review**: write the confirmed relations as the review's `explore.json` (its related-columns
+    check), so a key column and the columns that point to it are decided together.
+U3. **More evidence on Snowflake**: the view joins and the query history of the original explore module (`collect`,
+    `usage`) as evidence kinds next to declared / values / name.
+U4. **Composite and text keys**: keys of two columns; ids with a prefix or padding (`P00123` vs `123`).
+U5. **Coverage**: the share of the key's values that are pointed to (a 1:1 extension table vs a real child).
+U6. **Deid of a non-Snowflake source**: unload through the source layer instead of Snowflake's COPY.
+U7. The patient across the database (the original patient page) on top of the tree: one key value, every table it
+    reaches, through the source layer.
 
 ## Next
 

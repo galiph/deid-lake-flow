@@ -58,6 +58,12 @@ def load(path: str | Path = DEFAULT_CONFIG) -> dict:
     cfg.setdefault("spark", {})
     cfg.setdefault("scope", {})
     cfg.setdefault("defaults", {})
+    src = cfg.setdefault("source", {}) or {}
+    cfg["source"] = src
+    for k in ("path", "url_file"):
+        if src.get(k):
+            src[k] = _home_path(src[k], src[k])
+    src.setdefault("url_file", _home_path(None, "secrets/source.url"))
     return cfg
 
 

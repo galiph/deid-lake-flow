@@ -30,6 +30,7 @@ import stages as S  # noqa: E402
 
 from . import jobinfo as JI  # noqa: E402
 from . import reviewapi as RV  # noqa: E402
+from . import understandapi as UN  # noqa: E402
 
 app = FastAPI(title="deid-lake-flow", docs_url="/api/docs", openapi_url="/api/openapi.json")
 CONFIG = os.environ.get("DEIDLAKE_CONFIG", str(C.DEFAULT_CONFIG))
@@ -76,7 +77,7 @@ def get_config():
             "runs_dir": c["runs_dir"], "python": c["python"], "check": C.check(c), "scope": c.get("scope") or {},
             "license": {"path": str(lic), "present": lic.exists(), "keys": lic_keys},
             "connection": {"path": c["connection"], "names": _secret_names(Path(c["connection"]))},
-            "shift": {"path": c["shift"], "present": Path(c["shift"]).exists()},
+            "shift": {"path": c["shift"], "present": Path(c["shift"]).exists()}, "source": _source(c),
             "raw": Path(c["_path"]).read_text(), **S.public()}
 
 
@@ -101,6 +102,22 @@ def _write_secret(path: Path, text: str) -> None:
     os.chmod(path.parent, 0o700)
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
         f.write(text)
+
+
+def _source(c: dict) -> dict:
+    from deidlake.understand import source
+    return source.describe(c)
+
+
+@app.put("/api/config/source_url")
+def put_source_url(body: dict = Body(...)):
+    """{url}: the SQLAlchemy URL of the source (it holds a password): written to source.url_file, never shown again"""
+    c = cfg()
+    url = str(body.get("url") or "").strip()
+    if "://" not in url or "\n" in url:
+        bad(ValueError("url: one line, dialect://user:password@host/database"))
+    _write_secret(Path(c["source"]["url_file"]), url + "\n")
+    return {"message": "saved", "source": _source(c)}
 
 
 @app.put("/api/config/license")
@@ -199,6 +216,24 @@ def start_stage(stage: str, body: dict = Body(...)):
     if busy and not (S.spec(stage) or {}).get("parallel"):
         bad(ValueError(f"{stage} is running already ({busy[0].name}): wait for it or stop it"), 409)
     return JI.summary(c, J.start(c, stage, params, body.get("label") or label))
+
+
+# ---------------------------------------------------------------- understand page
+
+@app.get("/api/understand")
+def understand():
+    try:
+        return UN.data(cfg())
+    except (OSError, ValueError) as e:
+        bad(e)
+
+
+@app.post("/api/understand/action")
+def understand_action(body: dict = Body(...)):
+    try:
+        return {"message": UN.act(cfg(), body)}
+    except (OSError, ValueError, KeyError) as e:
+        bad(e)
 
 
 # ---------------------------------------------------------------- review page

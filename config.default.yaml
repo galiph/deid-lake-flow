@@ -13,6 +13,20 @@ license: secrets/license.json   # Spark NLP for Healthcare licence JSON: upload 
 connection: secrets/connection.env   # Snowflake settings, SNOWFLAKE_ACCOUNT=... per line: set them on the Config page
 shift: secrets/shift.json       # the date shift (days, seconds): saved once on the Config page, never shown
 
+# the database to understand and deidentify
+source:
+  kind: snowflake               # snowflake (the Config page settings) | duckdb | sqlalchemy
+  path: ""                      # duckdb: the database file (opened read only)
+  url_file: secrets/source.url  # sqlalchemy: one line, the URL (postgresql://user:password@host/db, ...); never shown
+
+# Understand (Scan, Relations, the Understand page); every key is optional, see deidlake/understand/store.py
+understand: {}
+#  min_containment: 0.9          # share of a column's distinct values found in a key column: a relation
+#  max_pairs: 3000               # value overlap tests per run (the ones the names hint at first)
+#  words:                        # the words names are read with, in the database's language
+#    patient: [PERSON, PATIENT, MRN, MEMBER]
+#    visit: [ENCOUNTER, VISIT, ADMISSION]
+
 # the tables to work on (Discover, Profile, Classify, Deid); {} = everything visible. For example:
 #   scope:
 #     MY_DB.MY_SCHEMA: [MY_TABLE, MY_PREFIX_*]     # [] = every table of the schema
