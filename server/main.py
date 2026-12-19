@@ -349,6 +349,26 @@ def understand_action(body: dict = Body(...)):
         bad(e)
 
 
+@app.post("/api/understand/columns")
+def understand_columns(body: dict = Body(...)):
+    """{tables: ["DB.SCHEMA.TABLE", ...]}: their columns (names, types, counts) for the relations diagram"""
+    try:
+        return UN.columns(cfg(), [str(t) for t in body.get("tables") or []][:200])
+    except (OSError, ValueError) as e:
+        bad(e)
+
+
+@app.post("/api/understand/overlap")
+def understand_overlap(body: dict = Body(...)):
+    """{child, parent}: [db, schema, table, column] each; the share of the child's values found in the parent"""
+    try:
+        return UN.overlap(cfg(), body["child"], body["parent"])
+    except (OSError, ValueError, KeyError) as e:
+        bad(e)
+    except Exception as e:                                   # noqa: BLE001 the database's own error, as a message
+        bad(ValueError(f"the database said: {str(e)[:300]}"))
+
+
 # ---------------------------------------------------------------- review page
 
 @app.get("/api/review/items")

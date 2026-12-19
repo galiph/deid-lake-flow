@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from deidlake.understand import graph, source, store
+from deidlake.understand import relations as R
 
 RELATION = ("confirmed", "rejected")
 ROLES = ("hub", "event", "detail", "bridge", "lookup", "alone")
@@ -14,13 +15,13 @@ def data(cfg: dict) -> dict:
     tables, _, profiles = store.catalog(work)
     said = dec.get("relations") or {}
     rels = []
-    for r in (rel or {}).get("relations", []):
+    for r in store.all_relations(work, dec):
         rels.append({k: r.get(k) for k in ("id", "child", "parent", "confidence", "evidence", "containment", "tried", "hint_why",
-                                           "best", "declared", "child_distinct", "parent_distinct", "error", "untested")}
-                    | {"bound": "bound" in r, "said": said.get(r["id"])})
+                                           "best", "declared", "child_distinct", "parent_distinct", "error", "untested", "added")}
+                    | {"bound": "bound" in r, "said": said.get(r["id"]), "audit": R.audit(tuple(r["child"]), tuple(r["parent"]))})
     return {"source": source.describe(cfg), "survey": store.survey(work), "scope": cfg.get("scope") or {}, "catalog": len(tables), "profiled": len({k[:3] for k in profiles}),
             "empty": sum(1 for t in tables if t.get("rows") == 0 and (t["database"], t["schema"], t["table"]) not in {k[:3] for k in profiles}),
-            "made": (rel or {}).get("made"), "stats": {k: (rel or {}).get(k) for k in ("pairs", "tested", "skipped", "errors")},
+            "made": (rel or {}).get("made"), "stats": {k: (rel or {}).get(k) for k in ("pairs", "tested", "skipped", "errors", "views")},
             "relations": rels, "graph": graph.build(work, u) if tables else None, "accept": graph.ACCEPT, "roles": list(ROLES),
             "min_containment": u["min_containment"]}
 
@@ -33,9 +34,14 @@ def act(cfg: dict, body: dict) -> str:
     a = body.get("action")
     if a == "relation":
         rid, d = str(body["id"]), body.get("decision")
-        known = {r["id"] for r in (store.relations(work) or {}).get("relations", [])}
+        known = {r["id"] for r in store.all_relations(work, dec)}
         if rid not in known:
             raise ValueError(f"no relation {rid}")
+        if rid in dec["added"] and d != "confirmed":            # one drawn by hand: taking it back removes it
+            dec["added"].pop(rid)
+            dec["relations"].pop(rid, None)
+            store.save_decisions(work, dec)
+            return f"{rid}: removed"
         if d is None:
             dec["relations"].pop(rid, None)
         elif d in RELATION:
@@ -72,7 +78,63 @@ def act(cfg: dict, body: dict) -> str:
         else:
             dec["columns"].pop(k, None)
         msg = f"{k}: saved"
+    elif a == "add":
+        child, parent = [str(x) for x in body["child"]], [str(x) for x in body["parent"]]
+        if len(child) != 4 or len(parent) != 4 or child[:3] == parent[:3]:
+            raise ValueError("add: child and parent are [db, schema, table, column] of two tables")
+        from deidlake.understand import relations as R
+        rid = R.rid(child, parent)
+        tried, found = body.get("tried"), body.get("found")
+        c = round(found / tried, 4) if tried else None
+        dec["added"][rid] = {"id": rid, "child": child, "parent": parent, "added": True, "hint": 0, "hint_why": "drawn by hand",
+                             "tried": tried, "containment": c, "confidence": 1.0,
+                             "evidence": ["added"] + (["values"] if c is not None and c >= store.settings(cfg)["min_containment"] else []),
+                             "child_distinct": None, "parent_distinct": None, "numeric": bool(body.get("numeric"))}
+        dec["relations"][rid] = "confirmed"
+        msg = f"{rid}: added" + (f" ({c:.0%} of the values found)" if c is not None else "")
     else:
-        raise ValueError("action: relation, root, table or column")
+        raise ValueError("action: relation, root, table, column or add")
     store.save_decisions(work, dec)
     return msg
+
+
+def columns(cfg: dict, tables: list[str]) -> dict:
+    """{table: [{column, data_type, distinct, non_null, key, linked}]} of some tables: names and counts only"""
+    work, u = cfg["work_dir"], store.settings(cfg)
+    from deidlake.understand import relations as R
+    _, cols, profiles = store.catalog(work)
+    want = set(tables)
+    linked = set()
+    for r in store.all_relations(work):
+        linked.add(tuple(r["child"])); linked.add(tuple(r["parent"]))
+    suffix = set(u["words"]["key_suffix"])
+    out: dict[str, list] = {t: [] for t in tables}
+    for c in sorted(cols, key=lambda c: c["position"]):
+        t = store.tkey(c["database"], c["schema"], c["table"])
+        if t not in want:
+            continue
+        k = (c["database"], c["schema"], c["table"], c["column"])
+        p = profiles.get(k) or {}
+        ts = R.tokens(c["column"])
+        out[t].append({"column": c["column"], "data_type": c["data_type"], "distinct": p.get("distinct"), "non_null": p.get("non_null"),
+                       "key": bool(ts) and ts[-1] in suffix, "linked": k in linked})
+    return out
+
+
+def overlap(cfg: dict, child: list, parent: list) -> dict:
+    """how many of the child column's values the parent column holds, counted in the database (counts only)"""
+    work, u = cfg["work_dir"], store.settings(cfg)
+    from deidlake.understand import relations as R
+    _, cols, profiles = store.catalog(work)
+    meta = {(c["database"], c["schema"], c["table"], c["column"]): c for c in cols}
+    ck, pk = tuple(map(str, child)), tuple(map(str, parent))
+    if ck not in meta or pk not in meta:
+        raise ValueError("overlap: a column not in the catalog")
+    numeric = R._numeric(meta[ck], profiles.get(ck) or {}) and R._numeric(meta[pk], profiles.get(pk) or {})
+    src = source.open_source(cfg)
+    try:
+        tried, found = src.overlap(ck, pk, u["overlap_values"], numeric)
+    finally:
+        src.close()
+    return {"tried": tried, "found": found, "containment": round(found / tried, 4) if tried else None, "numeric": numeric,
+            "enough": bool(tried) and found / tried >= u["min_containment"], "min_containment": u["min_containment"]}

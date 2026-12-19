@@ -68,11 +68,14 @@ both jobs are `done` (the Jobs page shows the log).
 **8. Understand page → Find relations.** Then:
 - **to check**: confirm ✓ or reject ✗ each one.
 - **names mislead**: read them. These are columns whose name promises a link that the values do not keep.
-- **Roots**: confirm the patient root (and the visit root), or choose another table.
+- **audit**: who made or changed a row (`CREATED_BY`, `..._MODIFIED_USERNAME` → a user table). They do not count for
+  the roles unless you confirm one; nothing to do unless one is really about the row's subject.
 - **Tables**: correct a role where it is wrong, and write a line on what a table is where it helps.
+- **Diagram** page: look at the relations as boxes and arrows; drag a column onto a key to add one the search missed.
 
-Done when the tree from the patient holds the tables you expect, and "Not linked to the patient" holds only code lists
-and tables that really have no patient.
+Find relations also reads the views of the scope's databases (any schema): a join written in a view is the strongest
+hint, and its values are tested like any other. Done when the relations you expect are accepted. The patient and visit
+roots are chosen later, after Classify, when the person columns are known.
 
 ## C. Decide every column
 

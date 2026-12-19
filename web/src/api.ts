@@ -53,8 +53,10 @@ export interface Tables { tables: TableRow[]; made: string; license_found: boole
 export interface URelation {
   id: string; child: string[]; parent: string[]; confidence: number; evidence: string[]; containment: number | null; tried: number | null;
   hint_why: string; best: boolean; declared?: boolean; child_distinct: number; parent_distinct: number; error?: string; untested?: boolean;
-  bound: boolean; said: "confirmed" | "rejected" | null;
+  bound: boolean; said: "confirmed" | "rejected" | null; added?: boolean; audit?: boolean;
 }
+export interface UColumn { column: string; data_type: string; distinct: number | null; non_null: number | null; key: boolean; linked: boolean }
+export interface UOverlap { tried: number; found: number; containment: number | null; numeric: boolean; enough: boolean; min_containment: number }
 export interface URoot { table: string; column: string | null; score?: number; why: string }
 export interface UTable {
   key: string; database: string; schema: string; table: string; rows: number | null; columns: number; role: string; in: number; out: number;
@@ -65,7 +67,8 @@ export interface SurveyRow { database: string; schema: string | null; tables: nu
 export interface Understand {
   survey: { made: string; kind: string; rows: SurveyRow[] } | null; scope: Record<string, string[]>;
   source: { kind: string; where: string | null; ready: boolean }; catalog: number; profiled: number; empty: number; made: string | null;
-  stats: { pairs: number | null; tested: number | null; skipped: number | null; errors: number | null };
+  stats: { pairs: number | null; tested: number | null; skipped: number | null; errors: number | null;
+    views?: { views: number; readable: number; parsed: number; pairs: number } | null };
   relations: URelation[]; accept: number; roles: string[]; min_containment: number;
   graph: null | {
     tables: UTable[]; edges: number; unreached: string[];
@@ -112,6 +115,8 @@ export const api = {
   runTable: (table: string) => req<Job>("POST", "/api/tables/run", { table }),
   understand: () => req<Understand>("GET", "/api/understand"),
   understandAct: (body: Record<string, any>) => req<{ message: string }>("POST", "/api/understand/action", body),
+  understandColumns: (tables: string[]) => req<Record<string, UColumn[]>>("POST", "/api/understand/columns", { tables }),
+  understandOverlap: (child: string[], parent: string[]) => req<UOverlap>("POST", "/api/understand/overlap", { child, parent }),
   saveSourceUrl: (url: string) => req<{ message: string }>("PUT", "/api/config/source_url", { url }),
   setProfile: (p: { sample_rows?: number; tail?: boolean; longest?: boolean }) => req<Config>("PUT", "/api/config/profile", p),
   scopeTables: () => req<{ schemas: { schema: string; tables: { table: string; rows: number | null }[] }[]; discovered: boolean }>("GET", "/api/scope/tables"),

@@ -30,6 +30,19 @@ def tokens(name: str) -> list[str]:
     return [t for t in re.split(r"[^A-Za-z0-9]+", name.upper()) if t]
 
 
+AUDIT_ACT = {"CREATED", "CREATE", "CREATOR", "MODIFIED", "MODIFY", "MODIFIER", "UPDATED", "UPDATE", "UPDATER", "CHANGED",
+             "CHANGE", "ENTERED", "ENTRY", "INSERTED", "INSERT", "DELETED", "DELETE", "EDITED", "EDIT", "OWNER", "AUDIT", "LOGGED"}
+AUDIT_WHO = {"USER", "USERNAME", "USR", "BY", "LOGIN", "OPERATOR", "CREATOR", "MODIFIER", "UPDATER"}
+ACCOUNT = {("USERNAME",), ("USER", "NAME"), ("LOGIN",), ("LOGIN", "ID"), ("LOGIN", "NAME"), ("USER", "LOGIN")}
+
+
+def audit(child: tuple, parent: tuple) -> bool:
+    """a relation that says who made or changed the row (staff accounts), not what the row is about:
+    CREATED_BY, ROW_MODIFIED_USERNAME -> any key, or any column -> a USERNAME / LOGIN key"""
+    c = set(tokens(child[3]))
+    return bool((c & AUDIT_ACT and c & AUDIT_WHO) or tuple(tokens(parent[3])) in ACCOUNT)
+
+
 def _singular(t: str) -> str:
     return t[:-3] + "Y" if t.endswith("IES") and len(t) > 4 else t[:-1] if t.endswith("S") and not t.endswith("SS") and len(t) > 3 else t
 
@@ -135,7 +148,27 @@ def rid(child, parent) -> str:
     return ".".join(child) + " > " + ".".join(parent)
 
 
-def find(source, work_dir: str, u: dict, declared=(), say=print) -> dict:
+def from_views(view_pairs, columns, profiles) -> list[dict]:
+    """the column pairs the views join on, as candidates: the more unique side is the key (the parent)"""
+    meta = {(c["database"], c["schema"], c["table"], c["column"]): c for c in columns}
+    out = []
+    for vp in view_pairs:
+        a, b = tuple(vp["a"]), tuple(vp["b"])
+        if a not in meta or b not in meta:
+            continue
+        pa, pb = profiles.get(a) or {}, profiles.get(b) or {}
+        unique = lambda p: (p.get("distinct") or 0) / max(p.get("non_null") or 1, 1)    # noqa: E731
+        child, parent = (a, b) if (unique(pb), pb.get("distinct") or 0) >= (unique(pa), pa.get("distinct") or 0) else (b, a)
+        pc, pp = profiles.get(child) or {}, profiles.get(parent) or {}
+        views = vp["views"]
+        out.append({"child": child, "parent": parent, "hint": 3, "ratio": 0, "views": views,
+                    "hint_why": f"joined in view {views[0].split('.')[-1]}" + (f" (+{len(views) - 1})" if len(views) > 1 else ""),
+                    "numeric": _numeric(meta[child], pc) and _numeric(meta[parent], pp),
+                    "child_distinct": pc.get("distinct") or 0, "parent_distinct": pp.get("distinct") or 0})
+    return out
+
+
+def find(source, work_dir: str, u: dict, declared=(), view_pairs=(), say=print) -> dict:
     """the relations of the catalog in the work dir: {"relations": [...], "tested": n, "pairs": n, ...}"""
     tables, columns, profiles = store.catalog(work_dir)
     profiled = {k[:3] for k in profiles}
@@ -144,6 +177,18 @@ def find(source, work_dir: str, u: dict, declared=(), say=print) -> dict:
     if len(profiled) < len(tables):
         say(f"note: {len(profiled)} of {len(tables)} tables have a profile; the others take no part")
     pairs = candidates(columns, profiles, u)
+    seen = {rid(p["child"], p["parent"]): p for p in pairs}
+    viewed = from_views(view_pairs, columns, profiles)
+    for v in viewed:                     # a view's join: tested first, its name hint the strongest
+        k = rid(v["child"], v["parent"])
+        if k in seen:
+            seen[k].update(hint=3, hint_why=v["hint_why"], views=v["views"], ratio=0)
+            seen[k].pop("bound", None)
+        else:
+            pairs.append(v)
+    pairs.sort(key=lambda x: (not x.get("views"), -x["hint"], x["ratio"]))
+    if viewed:
+        say(f"{len(viewed)} column pairs joined in views")
     found = {}
     for child, parent in declared:
         child, parent = tuple(child), tuple(parent)
@@ -175,7 +220,9 @@ def find(source, work_dir: str, u: dict, declared=(), say=print) -> dict:
         r = dict(r, id=k, child=list(r["child"]), parent=list(r["parent"]))
         r["confidence"] = confidence(r, u)
         r["evidence"] = (["declared"] if r.get("declared") else []) + \
-                        (["values"] if (r.get("containment") or 0) >= u["min_containment"] else []) + (["name"] if r["hint"] else [])
+                        (["view"] if r.get("views") else []) + \
+                        (["values"] if (r.get("containment") or 0) >= u["min_containment"] else []) + \
+                        (["name"] if r["hint"] and not r.get("views") else [])
         if r.get("containment") is not None and r["containment"] < u["min_containment"]:
             r["evidence"].append("values differ")
         rels.append(r)

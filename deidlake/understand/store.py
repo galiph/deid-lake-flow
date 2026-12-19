@@ -2,7 +2,7 @@
 
     relations.json    what the Relations step found: every relation with its evidence (relations.py) and the graph
                       read from them (graph.py); written again by each run
-    decisions.json    what a person said about it, kept across runs: relations confirmed / rejected, the patient and
+    decisions.json    what a person said about it, kept across runs: relations confirmed / rejected / drawn by hand, the patient and
                       visit roots, a role and a description per table, a meaning per column
 
 And the catalog and profiles they start from (the Discover / Profile steps, or scan.py), read here.
@@ -81,9 +81,17 @@ def save_survey(work_dir: str, data: dict) -> None:
 
 def decisions(work_dir: str) -> dict:
     d = _read(os.path.join(folder(work_dir), "decisions.json"), {})
-    for k in ("relations", "roots", "tables", "columns"):
+    for k in ("relations", "roots", "tables", "columns", "added"):
         d.setdefault(k, {})
     return d
+
+
+def all_relations(work_dir: str, dec: dict | None = None) -> list[dict]:
+    """the relations Find relations found, and the ones a person drew (decisions.json "added"), which survive a new run"""
+    dec = decisions(work_dir) if dec is None else dec
+    found = (relations(work_dir) or {}).get("relations", [])
+    have = {r["id"] for r in found}
+    return found + [dict(r, best=True) for k, r in dec.get("added", {}).items() if k not in have]
 
 
 def save_decisions(work_dir: str, d: dict) -> None:

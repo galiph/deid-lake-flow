@@ -6,6 +6,7 @@ import { ExplorePage } from "./pages/explore";
 import { UnderstandPage } from "./pages/understand";
 import { JobsPage } from "./pages/jobs";
 import { TimesPage } from "./pages/times";
+import { DiagramPage } from "./pages/diagram";
 import { ReviewPage } from "./pages/review";
 import { RunPage } from "./pages/run";
 import { TablesPage } from "./pages/tables";
@@ -22,7 +23,7 @@ function useHash() {
 }
 
 // first explore (Understand, Explore), then decide (Review), last deid (Tables)
-const PAGES: [string, string, string][] = [["understand", "◎", "Understand"], ["explore", "⌕", "Explore"], ["review", "◧", "Review"],
+const PAGES: [string, string, string][] = [["understand", "◎", "Understand"], ["diagram", "⧉", "Diagram"], ["explore", "⌕", "Explore"], ["review", "◧", "Review"],
   ["tables", "▦", "Tables"], ["run", "▶", "Run"], ["jobs", "≡", "Jobs"], ["times", "◷", "Times"], ["config", "⚙", "Config"]];
 
 export function App() {
@@ -45,6 +46,7 @@ export function App() {
   if (page === "tables") body = <TablesPage />;
   else if (page === "run") body = <RunPage stage={parts[1]} />;
   else if (page === "jobs") body = <JobsPage name={parts[1] ? decodeURIComponent(parts[1]) : undefined} />;
+  else if (page === "diagram") body = <DiagramPage focus={parts[1] ? decodeURIComponent(parts[1]) : undefined} />;
   else if (page === "times") body = <TimesPage name={parts[1] ? decodeURIComponent(parts[1]) : undefined} />;
   else if (page === "review") body = <ReviewPage />;
   else if (page === "explore") body = <ExplorePage />;

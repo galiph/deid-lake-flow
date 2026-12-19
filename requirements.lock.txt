@@ -42,6 +42,7 @@ six==1.17.0
 snowflake-connector-python==4.8.0
 sortedcontainers==2.4.0
 sqlalchemy==2.0.59
+sqlglot==30.41.0
 starlette==1.7.0
 tomlkit==0.15.3
 typing-extensions==4.16.0

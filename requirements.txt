@@ -10,6 +10,7 @@ pyarrow
 pandas
 numpy<2                         # Spark 3.5 and Spark NLP are not made for numpy 2
 openpyxl                        # a client policy file as .xlsx (optional)
-snowflake-connector-python      # the Snowflake steps: Discover, Profile, Rare values, Deid, Verify
+snowflake-connector-python      # the Snowflake steps: Discover, Profile, Deid, Verify
 duckdb                          # the lake as one DuckDB file of views; a DuckDB source; the demo
+sqlglot                         # Find relations reads the joins in the views' SQL (any dialect)
 sqlalchemy                      # a source that is not Snowflake or DuckDB (plus its driver: psycopg, pyodbc, ...)

@@ -67,6 +67,10 @@ class Source:
     def declared_keys(self):
         return []
 
+    def views(self, databases=()):
+        """[(db, schema, view, its SQL or None)]: the views' definitions (names and SQL text, no data)"""
+        return []
+
     def _rows(self, sql):
         raise NotImplementedError
 
@@ -192,6 +196,9 @@ class DuckDBSource(_SqlSource):
                 out.append(((db, schema, table, c), (db, schema, ptable, p)))
         return out
 
+    def views(self, databases=()):
+        return [tuple(r) for r in self._rows("SELECT database_name, schema_name, view_name, sql FROM duckdb_views() WHERE NOT internal")]
+
     def survey(self, say=print):
         rows = self._rows("SELECT table_catalog, table_schema, table_type, COUNT(*) FROM information_schema.tables "
                           "WHERE table_schema NOT IN ('information_schema', 'pg_catalog') GROUP BY 1, 2, 3")
@@ -254,6 +261,18 @@ class SnowflakeSource(_SqlSource):
 
     def _value(self, col, numeric):
         return f"TRY_TO_DOUBLE({_q(col)}::VARCHAR)" if numeric else f"TRIM({_q(col)}::VARCHAR)"
+
+    def views(self, databases=()):
+        """INFORMATION_SCHEMA.VIEWS of each database: the definition is empty where the role does not own the view"""
+        out = []
+        for db in databases:
+            try:
+                out += [tuple(r) for r in self._rows(
+                    f"SELECT TABLE_CATALOG, TABLE_SCHEMA, TABLE_NAME, VIEW_DEFINITION FROM {_q(db)}.INFORMATION_SCHEMA.VIEWS "
+                    "WHERE TABLE_SCHEMA <> 'INFORMATION_SCHEMA'")]
+            except Exception:                                    # noqa: BLE001 a database the role cannot read
+                continue
+        return out
 
     def declared_keys(self, databases=()):
         out = []
@@ -367,6 +386,19 @@ class SqlAlchemySource(Source):
                 for fk in insp.get_foreign_keys(table, schema=schema):
                     for c, p in zip(fk["constrained_columns"], fk["referred_columns"]):
                         out.append(((self.db, schema, table, c), (self.db, fk.get("referred_schema") or schema, fk["referred_table"], p)))
+        return out
+
+    def views(self, databases=()):
+        insp, out = self.sa.inspect(self.engine), []
+        for schema in insp.get_schema_names():
+            if schema.lower() in ("information_schema", "pg_catalog", "sys"):
+                continue
+            for v in insp.get_view_names(schema=schema):
+                try:
+                    sql = insp.get_view_definition(v, schema=schema)
+                except Exception:                                # noqa: BLE001 not every dialect or right allows it
+                    sql = None
+                out.append((self.db, schema, v, sql))
         return out
 
     def overlap(self, child, parent, n, numeric):

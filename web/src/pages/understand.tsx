@@ -24,14 +24,13 @@ function Role({ r }: { r: string }) {
   return <span className="chip" style={{ ["--h" as any]: ROLE_HUE[r] ?? 0 }} title={ROLE_TIP[r]}>{r}</span>;
 }
 
-type Filter = "accepted" | "check" | "misleading" | "all";
+type Filter = "accepted" | "check" | "misleading" | "audit" | "all";
 
 export function UnderstandPage() {
   const { jobs, reloadJobs, toast, cfg } = useApp();
   const [d, reload] = usePoll(api.understand, 5000);
   const [filter, setFilter] = useState<Filter>("accepted");
   const [open, setOpen] = useState<string | null>(null);
-  const [allUnreached, setAllUnreached] = useState(false);
   const act = async (body: Record<string, any>) => {
     try { const r = await api.understandAct(body); toast(r.message, "ok"); reload(); } catch (e: any) { toast(e.message, "err"); }
   };
@@ -41,12 +40,14 @@ export function UnderstandPage() {
   if (!d) return <div className="page"><div className="empty">Loading…</div></div>;
   const job = (step: string) => (jobs || []).find((j) => j.step === step && j.status === "running");
   const g = d.graph;
-  const accepted = (r: URelation) => r.said === "confirmed" || (r.said !== "rejected" && r.best && r.confidence >= d.accept);
-  const misleading = (r: URelation) => r.evidence.includes("values differ");
-  const check = (r: URelation) => !accepted(r) && !misleading(r) && r.said !== "rejected";
-  const shown = d.relations.filter((r) => filter === "all" || (filter === "accepted" ? accepted(r) : filter === "check" ? check(r) : misleading(r)));
-  const counts: Record<Filter, number> = { accepted: d.relations.filter(accepted).length, check: d.relations.filter(check).length,
-    misleading: d.relations.filter(misleading).length, all: d.relations.length };
+  // audit: who made or changed the row (CREATED_BY, ..._USERNAME -> a user table); kept apart unless confirmed
+  const audit = (r: URelation) => !!r.audit && r.said !== "confirmed";
+  const accepted = (r: URelation) => !audit(r) && (r.said === "confirmed" || (r.said !== "rejected" && r.best && r.confidence >= d.accept));
+  const misleading = (r: URelation) => !audit(r) && r.evidence.includes("values differ");
+  const check = (r: URelation) => !audit(r) && !accepted(r) && !misleading(r) && r.said !== "rejected";
+  const test: Record<Filter, (r: URelation) => boolean> = { accepted, check, misleading, audit, all: () => true };
+  const shown = d.relations.filter(test[filter]);
+  const counts = Object.fromEntries((Object.keys(test) as Filter[]).map((f) => [f, d.relations.filter(test[f]).length])) as Record<Filter, number>;
   const byKey: Record<string, UTable> = Object.fromEntries((g?.tables || []).map((t) => [t.key, t]));
 
   return (
@@ -68,41 +69,15 @@ export function UnderstandPage() {
       <Survey d={d} busy={!!job("survey")} start={() => start("survey")} toast={toast} reload={reload} />
       {d.survey && <Steps d={d} job={job} start={start} />}
 
-      {g && <div className="cols">
+      {g && <div className="stack">
         <div>
-          {d.made ? <>
-          <Roots g={g} act={act} />
-          <Panel title="From the patient" right={<span className="muted small">{g.edges} relations in use</span>}>
-            {!g.roots.patient.current ? <div className="muted">No patient root yet: find relations, then choose one.</div> : <>
-              <div className="tree">
-                <div className="lvl0"><b>{short(g.roots.patient.current.table)}</b> {d.made ? <Role r={byKey[g.roots.patient.current.table]?.role || "hub"} /> : <span className="chip gray">not measured</span>}
-                  <span className="muted small"> {num(byKey[g.roots.patient.current.table]?.rows)} rows · key {g.roots.patient.current.column}</span></div>
-                {g.tree.map((n) => (
-                  <div key={n.table} style={{ paddingLeft: 18 * n.level }} className="node">
-                    <span className="muted">└ </span><b>{short(n.table)}</b> <Role r={byKey[n.table]?.role || "alone"} />
-                    <span className="muted small"> {num(byKey[n.table]?.rows)} rows · {n.via} → {short(n.parent)}.{n.to}</span>
-                  </div>))}
-              </div>
-              {g.unreached.length > 0 && <div className="small chiplist" style={{ marginTop: 8 }}>
-                <span className="muted">{d.made ? `Not linked to the patient (${g.unreached.length}):` : `Not measured yet: Find relations has not run (${g.unreached.length} tables):`}</span>
-                {(allUnreached ? g.unreached : g.unreached.slice(0, 40)).map((k) => <span key={k} className="nowrap">{short(k)}{d.made && <> <Role r={byKey[k]?.role || "alone"} /></>}</span>)}
-                {g.unreached.length > 40 && <a onClick={() => setAllUnreached(!allUnreached)}>{allUnreached ? "show fewer" : `+ ${g.unreached.length - 40} more`}</a>}
-              </div>}
-            </>}
-          </Panel>
-          </> : <Panel title="Patient and visit">
-            <div className="muted">After Find relations: which table holds the person (the patient) and which one the visit, and
-              how the other tables hang from them. They are suggested from how the tables point to each other, so they wait for
-              the relations; from the names alone they would be guesses.</div>
-          </Panel>}
-        </div>
-        <div>
-          <Panel title="Relations" right={<div className="seg">{(["accepted", "check", "misleading", "all"] as Filter[]).map((f) =>
+          <Panel title="Relations" right={<div className="seg">{(["accepted", "check", "misleading", "audit", "all"] as Filter[]).map((f) =>
             <button key={f} className={filter === f ? "on" : ""} onClick={() => setFilter(f)}
-              title={f === "check" ? "found but not sure: confirm or reject" : f === "misleading" ? "the names agree, the values do not" : ""}>
+              title={f === "check" ? "found but not sure: confirm or reject" : f === "misleading" ? "the names agree, the values do not"
+                : f === "audit" ? "who made or changed the row (CREATED_BY, ..._USERNAME -> a user table): not counted for the roles unless you confirm one" : ""}>
               {f === "check" ? "to check" : f === "misleading" ? "names mislead" : f} {counts[f]}</button>)}</div>}>
             {!d.made ? <div className="muted">Find relations has not run yet.</div> : !shown.length ? <div className="muted">None.</div> :
-              <table className="grid"><thead><tr><th>column</th><th /><th>points to</th><th>evidence</th><th>values found</th><th>confidence</th><th /></tr></thead>
+              <div className="scrollbox" style={{ maxHeight: 520 }}><table className="grid"><thead><tr><th>column</th><th /><th>points to</th><th>evidence</th><th>values found</th><th>confidence</th><th /></tr></thead>
                 <tbody>{shown.map((r) => <tr key={r.id} className={r.said === "rejected" ? "muted" : ""}>
                   <td><b>{col(r.child)}</b></td><td className="muted">→</td><td>{col(r.parent)}</td>
                   <td>{r.evidence.map((e) => <span key={e} className={`chip ${e === "values differ" ? "warnchip" : "gray"}`} title={e === "name" ? r.hint_why : ""}>{e}</span>)}
@@ -113,7 +88,7 @@ export function UnderstandPage() {
                   <td className="nowrap">
                     <button className={`btn small ${r.said === "confirmed" ? "primary" : ""}`} title="confirm" onClick={() => act({ action: "relation", id: r.id, decision: r.said === "confirmed" ? null : "confirmed" })}>✓</button>{" "}
                     <button className={`btn small ${r.said === "rejected" ? "danger" : ""}`} title="reject" onClick={() => act({ action: "relation", id: r.id, decision: r.said === "rejected" ? null : "rejected" })}>✗</button>
-                  </td></tr>)}</tbody></table>}
+                  </td></tr>)}</tbody></table></div>}
           </Panel>
         </div>
       </div>}
@@ -160,7 +135,8 @@ function TablesPanel({ g, d, open, setOpen, act }: { g: NonNullable<Understand["
   );
 }
 
-function Roots({ g, act }: { g: NonNullable<Understand["graph"]>; act: (b: Record<string, any>) => void }) {
+// the patient and visit roots: shown again in the later step that chooses them (after Classify)
+export function Roots({ g, act }: { g: NonNullable<Understand["graph"]>; act: (b: Record<string, any>) => void }) {
   return <Panel title="Roots" right={<span className="muted small">what the deid and the patient tree start from</span>}>
     {(["patient", "visit"] as const).map((which) => {
       const r = g.roots[which];
@@ -201,7 +177,7 @@ function Steps({ d, job, start }: { d: Understand; job: (s: string) => any; star
       what: d.profiled ? `${num(d.profiled)} of ${num(d.catalog)} tables` + (d.empty ? ` · ${num(d.empty)} empty (0 rows: nothing to profile)` : "")
         + (d.catalog - d.profiled - (d.empty || 0) > 0 ? ` · ${num(d.catalog - d.profiled - (d.empty || 0))} left or failed` : "")
         : "counts made inside the database" },
-    { key: "relations", label: "Find relations", done: !!d.made, what: d.made ? `${num(d.stats.tested)} value tests · of ${d.made}` : "which column points to which" },
+    { key: "relations", label: "Find relations", done: !!d.made, what: d.made ? `${num(d.stats.tested)} value tests${d.stats.views ? ` · ${num(d.stats.views.pairs)} joins from ${num(d.stats.views.parsed)} views` : ""} · of ${d.made}` : "which column points to which" },
   ];
   const next = steps.find((s) => !s.done && !(s.key === "relations" && !d.profiled))?.key ?? (steps.every((s) => s.done) ? null : "profile");
   return (

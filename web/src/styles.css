@@ -202,3 +202,18 @@ td.ellip { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-sp
 .partkey { display: flex; gap: 14px; margin: 4px 0; }
 .partkey .pk { display: inline-block; width: 10px; height: 8px; border-radius: 2px; margin-right: 5px; }
 table.grid th.n { text-align: right; }
+/* relations diagram */
+.diagram { display: grid; grid-template-columns: 280px 1fr; gap: 12px; height: calc(100vh - 90px); }
+.dside { overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.dcanvas { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--bg); }
+.dnode { background: var(--bg2); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; }
+.dnode.focus { border-color: var(--blue); box-shadow: 0 0 0 2px var(--blue); }
+.dhead { display: flex; justify-content: space-between; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--bg3); border-radius: 6px 6px 0 0; cursor: default; }
+.dcol { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 0 12px; }
+.dcol.linked { font-weight: 600; }
+.dcol .react-flow__handle { width: 8px; height: 8px; background: var(--muted); border: none; }
+.dcol .react-flow__handle:hover { background: var(--blue); }
+.dmore { padding: 4px 10px; color: var(--blue); cursor: pointer; font-size: 11px; border-top: 1px solid var(--line); }
+.dkey { display: inline-block; width: 22px; border-top-width: 2px; margin: 0 6px 3px 2px; vertical-align: middle; }
+.stack { display: flex; flex-direction: column; gap: 12px; }
+.stack > * { min-width: 0; }

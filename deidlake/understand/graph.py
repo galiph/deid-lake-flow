@@ -10,6 +10,9 @@ the best parent of its column with a confidence of at least ACCEPT.
               detail   points somewhere, no date
               alone    no relation found (yet)
     reach     how many tables reach it through relations (a hub of hubs reaches far)
+    audit     relations that say who made or changed a row (CREATED_BY, ..._MODIFIED_USERNAME -> a user table) do not
+              count for the roles, the roots or the tree unless a person confirmed them: they would make the staff
+              table the biggest hub
     person    how much it looks like it describes a person: columns classify (or the profile, or the name) sees as a
               name, phone, e-mail, address, birth date
     roots     the patient root: the table that describes a person, reached by the most tables; its key is the column
@@ -54,10 +57,12 @@ def person_word(column: str, data_type: str = "") -> str | None:
     return None
 
 
-def accepted(rels: list[dict], dec: dict) -> list[dict]:
+def accepted(rels: list[dict], dec: dict, audit: bool = False) -> list[dict]:
+    """the relations in use; audit ones (who made or changed the row) only when a person confirmed them, or when asked"""
     said = dec.get("relations") or {}
     return [r for r in rels if said.get(r["id"]) == "confirmed"
-            or (said.get(r["id"]) != "rejected" and r.get("best") and r["confidence"] >= ACCEPT)]
+            or (said.get(r["id"]) != "rejected" and r.get("best") and r["confidence"] >= ACCEPT
+                and (audit or not R.audit(tuple(r["child"]), tuple(r["parent"]))))]
 
 
 def _person(cols, profiles, proposals, words) -> tuple[int, list[str]]:
@@ -86,11 +91,10 @@ def proposals(work_dir: str) -> dict:
 
 def build(work_dir: str, u: dict) -> dict:
     tables, columns, profiles = store.catalog(work_dir)
-    rel = store.relations(work_dir) or {"relations": []}
     dec = store.decisions(work_dir)
     words = u["words"]
     props = proposals(work_dir)
-    edges = accepted(rel["relations"], dec)
+    edges = accepted(store.all_relations(work_dir, dec), dec)
     tk = lambda x: store.tkey(*x[:3])
     cols_of = defaultdict(list)
     for c in columns:
