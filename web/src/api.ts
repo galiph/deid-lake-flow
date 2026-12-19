@@ -12,6 +12,7 @@ export interface Field { key: string; label: string; type: "text" | "int" | "flo
 export interface StageSpec { label: string; group: string; icon: string; blurb: string; hidden: boolean; spark: boolean; snowflake: boolean; fields: Field[] }
 export interface Config {
   path: string; home: string; work_dir: string; lake_dir: string; runs_dir: string; python: string; raw: string; scope: Record<string, string[]>; profile: { sample_rows: number; tail: boolean; longest: boolean };
+  understand?: { max_pairs: number };
   check: { name: string; value: string; exists: boolean | null }[];
   license: { path: string; present: boolean; keys: string[] }; connection: { path: string; names: string[] }; shift: { path: string; present: boolean }; source: { kind: string; where: string | null; ready: boolean };
   pipeline?: string; pipeline_error?: string | null;
@@ -123,6 +124,7 @@ export const api = {
   newPipeline: (name: string, scope?: Record<string, string[]>) => req<{ name: string }>("POST", "/api/pipelines", { name, scope }),
   understandOverlap: (child: string[], parent: string[]) => req<UOverlap>("POST", "/api/understand/overlap", { child, parent }),
   saveSourceUrl: (url: string) => req<{ message: string }>("PUT", "/api/config/source_url", { url }),
+  setUnderstand: (p: { max_pairs?: number }) => req<Config>("PUT", "/api/config/understand", p),
   setProfile: (p: { sample_rows?: number; tail?: boolean; longest?: boolean }) => req<Config>("PUT", "/api/config/profile", p),
   scopeTables: () => req<{ schemas: { schema: string; tables: { table: string; rows: number | null }[] }[]; discovered: boolean }>("GET", "/api/scope/tables"),
   setScope: (scope: Record<string, string[]>) => req<Config>("PUT", "/api/config/scope", { scope }),

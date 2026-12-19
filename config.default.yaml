@@ -22,7 +22,7 @@ source:
 # Understand (Scan, Relations, the Understand page); every key is optional, see deidlake/understand/store.py
 understand: {}
 #  min_containment: 0.9          # share of a column's distinct values found in a key column: a relation
-#  max_pairs: 3000               # value overlap tests per run (the ones the names hint at first)
+#  max_pairs: 3000               # value overlap tests per run (the ones the names hint at first); Config page
 #  words:                        # the words names are read with, in the database's language
 #    patient: [PERSON, PATIENT, MRN, MEMBER]
 #    visit: [ENCOUNTER, VISIT, ADMISSION]

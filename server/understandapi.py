@@ -102,7 +102,7 @@ def budget(cfg: dict) -> dict:
     """what to put in Find relations' "value overlap tests at most": the default, and what the last run left waiting"""
     u = store.settings(cfg)
     rel = store.relations(cfg["work_dir"]) or {}
-    out = {"placeholder": f"{u['max_pairs']} (config.yaml understand.max_pairs)", "text": "", "actions": []}
+    out = {"placeholder": f"{u['max_pairs']} (Config page)", "text": "", "actions": []}
     if not rel.get("made"):
         out["text"] = f"No run yet. Each value test takes a moment in the database; the strongest hints go first."
         return out

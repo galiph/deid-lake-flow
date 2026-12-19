@@ -90,6 +90,7 @@ def get_config():
     lic_keys = sorted(k for k, v in json.loads(lic.read_text()).items() if v) if lic.exists() else []
     return {"path": c["_path"], "home": c["_home"], "work_dir": c["work_dir"], "lake_dir": c["lake_dir"],
             "runs_dir": c["runs_dir"], "python": c["python"], "check": C.check(c), "scope": c.get("scope") or {}, "profile": c["profile"],
+            "understand": {"max_pairs": UN.store.settings(c)["max_pairs"]},
             "license": {"path": str(lic), "present": lic.exists(), "keys": lic_keys},
             "connection": {"path": c["connection"], "names": _secret_names(Path(c["connection"]))},
             "shift": {"path": c["shift"], "present": Path(c["shift"]).exists()}, "source": _source(c),
@@ -172,6 +173,16 @@ def put_profile(body: dict = Body(...)):
     """{sample_rows: n, tail: bool, longest: bool} (any of them): the Profile settings, written into config.yaml"""
     try:
         C.set_profile(cfg()["_path"], {k: body[k] for k in ("sample_rows", "tail", "longest") if k in body})
+    except (ValueError, TypeError) as e:
+        bad(e)
+    return get_config()
+
+
+@app.put("/api/config/understand")
+def put_understand(body: dict = Body(...)):
+    """{max_pairs: n}: the Find relations settings, written into config.yaml understand:"""
+    try:
+        C.set_understand(cfg()["_path"], body)
     except (ValueError, TypeError) as e:
         bad(e)
     return get_config()

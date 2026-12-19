@@ -76,6 +76,7 @@ export function ConfigPage() {
           {test && test !== "running" && <div className={test.ok ? "oknote" : "weaknote"}>{test.ok ? "✓ " : "✗ "}{test.message}{test.seconds != null ? ` (${test.seconds}s)` : ""}</div>}
         </Panel>
         <ProfileSettings />
+        <RelationsSettings />
         <Panel title="Paths">
           <table className="grid small"><tbody>
             {cfg.check.map((c) => <tr key={c.name}><td>{c.name}</td><td className="mono">{c.value}</td><td>{c.exists === false ? <span className="warn">missing</span> : c.exists ? "✓" : <span className="muted">made when needed</span>}</td></tr>)}
@@ -105,6 +106,34 @@ export function ConfigPage() {
         <textarea className="mono raw" rows={24} value={raw} onChange={(e) => setRaw(e.target.value)} spellCheck={false} />
       </Panel>
     </div>
+  );
+}
+
+/** Find relations: how many value tests a run makes at most (config.yaml understand.max_pairs) */
+function RelationsSettings() {
+  const { cfg, reloadCfg, toast } = useApp();
+  const cur = cfg?.understand?.max_pairs ?? 3000;
+  const [v, setV] = useState(String(cur));
+  useEffect(() => setV(String(cur)), [cur]);
+  const n = Number(v.replace(/[ ,._]/g, ""));
+  const valid = Number.isInteger(n) && n >= 1;
+  const save = () => api.setUnderstand({ max_pairs: n }).then(() => { toast(`Find relations: ${n.toLocaleString()} value tests a run`, "ok"); reloadCfg(); })
+    .catch((e) => toast(e.message, "err"));
+  return (
+    <Panel title="Find relations" right={<span className="muted small">now {cur.toLocaleString()} tests a run</span>}>
+      <div className="rowbtns wrap">
+        <span className="small muted">value tests a run</span>
+        <input value={v} onChange={(e) => setV(e.target.value)} style={{ width: 120 }} />
+        <button className="btn primary small" disabled={!valid || n === cur} onClick={save}>Save</button>
+      </div>
+      <div className="rowbtns wrap">
+        {[1000, 3000, 10000, 30000].map((x) => <button key={x} className={`btn small ${String(x) === v ? "on" : ""}`} onClick={() => setV(String(x))}>{x.toLocaleString()}</button>)}
+      </div>
+      <p className="muted small">Each test asks the database how many values of one column are found in another (two counts come back);
+        on a big database one takes about 0.3 s, so 3,000 is about 15 minutes. The pairs with the strongest hints go first; the
+        ones over this number wait for the next run, which asks only them. The Run page can still test more for one run.
+        {!valid && <span className="warn"> At least 1.</span>}</p>
+    </Panel>
   );
 }
 

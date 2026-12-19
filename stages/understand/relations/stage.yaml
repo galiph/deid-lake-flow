@@ -2,7 +2,7 @@ label: Relations
 icon: "⇄"
 order: 20
 fields:
-  - {key: max_pairs, label: "value overlap tests at most (empty = config.yaml understand.max_pairs)", type: int, default: "", info: understand/budget}
+  - {key: max_pairs, label: "value overlap tests at most (empty = the Config page's value)", type: int, default: "", info: understand/budget}
   - {key: again, label: "test again the pairs an earlier run measured (the data changed)", type: bool, default: false}
 blurb: >
   Which column points to which: the foreign keys the database declares, the names, and the values themselves (the

@@ -256,6 +256,43 @@ def set_profile(path: str | Path, values: dict) -> None:
     p.write_text(new)
 
 
+UNDERSTAND_KEYS = {"max_pairs": (int, 1, 10_000_000)}    # what the Config page sets in config.yaml understand:
+
+
+def set_understand(path: str | Path, values: dict) -> None:
+    """config.yaml's understand: block, with the given keys set (the others it holds are kept); config.yaml.bak keeps
+    the old file"""
+    import re
+    p = Path(path)
+    text = p.read_text() if p.exists() else ""
+    u = (yaml.safe_load(text) or {}).get("understand") or {}
+    u = dict(u) if isinstance(u, dict) else {}
+    for k, v in (values or {}).items():
+        if k not in UNDERSTAND_KEYS:
+            raise ValueError(f"understand: no setting {k!r}")
+        kind, lo, hi = UNDERSTAND_KEYS[k]
+        n = kind(v)
+        if not lo <= n <= hi:
+            raise ValueError(f"{k}: between {lo:,} and {hi:,}")
+        u[k] = n
+    lines = text.splitlines()
+    block = ["understand:"] + ["  " + l for l in yaml.safe_dump(u, sort_keys=False, default_flow_style=False).splitlines()]
+    start = next((i for i, l in enumerate(lines) if re.match(r"^understand:", l)), None)
+    if start is None:
+        lines += [""] + block
+    else:
+        end = start + 1
+        while end < len(lines) and lines[end].startswith((" ", "\t")):
+            end += 1
+        lines[start:end] = block
+    new = "\n".join(lines) + "\n"
+    if ((yaml.safe_load(new) or {}).get("understand") or {}) != u:
+        raise ValueError("config.yaml: could not set understand: edit it below")
+    if p.exists():
+        p.with_suffix(".yaml.bak").write_text(text)
+    p.write_text(new)
+
+
 def apply(cfg: dict) -> None:
     """the core modules' folders from the config (call before importing deidlake.core modules), and core on sys.path:
     the core modules import each other by their flat names (import review), as in the original tool"""
