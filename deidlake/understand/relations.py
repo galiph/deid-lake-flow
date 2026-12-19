@@ -271,5 +271,5 @@ def find(source, work_dir: str, u: dict, declared=(), view_pairs=(), again=False
     say(f"{len(pairs)} candidate pairs, {len(todo)} new value tests in {time.time() - t0:.0f}s, {len(known)} from earlier runs"
         + (f", {skipped} over the budget" if skipped else "") + (f", {errors} failed" if errors else "")
         + f"; {sum(r['best'] for r in rels)} relations")
-    return {"relations": rels, "pairs": len(pairs), "tested": len(todo) + len(known), "new_tests": len(todo), "skipped": skipped,
-            "errors": errors}
+    return {"relations": rels, "pairs": len(pairs), "tested": len(todo) + len(known), "new_tests": len(todo), "known": len(known),
+            "skipped": skipped, "errors": errors, "seconds": round(time.time() - t0, 1), "budget": u["max_pairs"]}

@@ -98,6 +98,38 @@ def act(cfg: dict, body: dict) -> str:
     return msg
 
 
+def budget(cfg: dict) -> dict:
+    """what to put in Find relations' "value overlap tests at most": the default, and what the last run left waiting"""
+    u = store.settings(cfg)
+    rel = store.relations(cfg["work_dir"]) or {}
+    out = {"placeholder": f"{u['max_pairs']} (config.yaml understand.max_pairs)", "text": ""}
+    if not rel.get("made"):
+        out["text"] = f"No run yet. Each value test takes a moment in the database; the strongest hints go first."
+        return out
+    new, known, waiting = rel.get("new_tests", rel.get("tested") or 0), rel.get("known", 0), rel.get("skipped") or 0
+    secs = rel.get("seconds")
+    if secs is None:                  # a run from before the time was kept: the last finished Relations job's length
+        try:
+            from . import jobinfo
+            secs = next((j["duration"] for j in jobinfo.all_summaries(cfg, "relations", 20) if j["status"] == "done"), None)
+        except Exception:             # noqa: BLE001
+            secs = None
+    each = secs / new if secs and new else None
+    t = f"Last run ({rel['made']}): {new:,} new value tests" + (f" in {_dur(secs)}" if secs else "")
+    t += f", {known:,} from earlier runs" if known else ""
+    if waiting:
+        t += f". {waiting:,} pairs wait for a test: the next run takes them first"
+        t += f" (all of them: about {_dur(waiting * each)} at the last run's speed; put {waiting:,} or more here)" if each else ""
+    else:
+        t += ". Every candidate pair is measured: a new run asks only pairs new since then (new tables, new profiles)"
+    out["text"] = t + "."
+    return out
+
+
+def _dur(s: float) -> str:
+    return f"{s:.0f} s" if s < 90 else f"{s / 60:.0f} min" if s < 5400 else f"{s / 3600:.1f} h"
+
+
 def columns(cfg: dict, tables: list[str]) -> dict:
     """{table: [{column, data_type, distinct, non_null, key, linked}]} of some tables: names and counts only"""
     work, u = cfg["work_dir"], store.settings(cfg)

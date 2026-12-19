@@ -57,13 +57,18 @@ function ScopeChooser({ v, set }: { v: any; set: (v: any) => void }) {
 }
 
 function FieldInput({ f, v, set }: { f: Field; v: any; set: (v: any) => void }) {
+  const { jobs } = useApp();
+  const [info, setInfo] = useState<{ placeholder?: string; text?: string }>({});
+  const done = (jobs || []).filter((j) => j.status !== "running").length;
+  useEffect(() => { if (f.info) api.fieldInfo(f.info).then(setInfo).catch(() => setInfo({})); }, [f.info, done]);
   if (f.type === "scope") return <div className="field"><span>{f.label}</span><ScopeChooser v={v} set={set} /></div>;
   if (f.type === "bool") return <label className="check"><input type="checkbox" checked={!!v} onChange={(e) => set(e.target.checked)} /> {f.label}</label>;
-  const input = f.type === "textarea" ? <textarea rows={f.rows || 3} value={v ?? ""} placeholder={f.placeholder} onChange={(e) => set(e.target.value)} />
+  const input = f.type === "textarea" ? <textarea rows={f.rows || 3} value={v ?? ""} placeholder={info.placeholder || f.placeholder} onChange={(e) => set(e.target.value)} />
     : f.type === "select" ? <select value={v ?? ""} onChange={(e) => set(e.target.value)}>{(f.options || []).map((o) => <option key={o}>{o}</option>)}</select>
-    : <input value={v ?? ""} placeholder={f.placeholder} inputMode={f.type === "int" || f.type === "float" ? "decimal" : undefined}
+    : <input value={v ?? ""} placeholder={info.placeholder || f.placeholder} inputMode={f.type === "int" || f.type === "float" ? "decimal" : undefined}
         onChange={(e) => set(f.type === "int" ? (e.target.value === "" ? "" : parseInt(e.target.value) || 0) : f.type === "float" ? e.target.value : e.target.value)} />;
-  return <label className="field"><span>{f.label}</span>{input}{f.help && <small className="muted">{f.help}</small>}</label>;
+  return <label className="field"><span>{f.label}</span>{input}{f.help && <small className="muted">{f.help}</small>}
+    {info.text && <small className="muted">{info.text}</small>}</label>;
 }
 
 function StageCard({ k, s, focus, n, group }: { k: string; s: StageSpec; focus: boolean; n: number; group?: string }) {

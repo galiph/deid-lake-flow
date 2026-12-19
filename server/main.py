@@ -341,6 +341,11 @@ def understand():
         bad(e)
 
 
+@app.get("/api/understand/budget")
+def understand_budget():
+    return UN.budget(cfg())
+
+
 @app.post("/api/understand/action")
 def understand_action(body: dict = Body(...)):
     try:

@@ -7,7 +7,8 @@ export interface Job {
   duration: number; progress: Progress | null; result: string | null; error: string | null; log?: string;
 }
 export interface Field { key: string; label: string; type: "text" | "int" | "float" | "select" | "textarea" | "bool" | "table" | "scope";
-  default?: any; options?: string[]; help?: string; placeholder?: string; rows?: number; required?: boolean }
+  default?: any; options?: string[]; help?: string; placeholder?: string; rows?: number; required?: boolean;
+  info?: string }   // GET /api/<info> -> {placeholder, text}: a hint made from the work done so far
 export interface StageSpec { label: string; group: string; icon: string; blurb: string; hidden: boolean; spark: boolean; snowflake: boolean; fields: Field[] }
 export interface Config {
   path: string; home: string; work_dir: string; lake_dir: string; runs_dir: string; python: string; raw: string; scope: Record<string, string[]>; profile: { sample_rows: number; tail: boolean; longest: boolean };
@@ -116,6 +117,7 @@ export const api = {
   understand: () => req<Understand>("GET", "/api/understand"),
   understandAct: (body: Record<string, any>) => req<{ message: string }>("POST", "/api/understand/action", body),
   understandColumns: (tables: string[]) => req<Record<string, UColumn[]>>("POST", "/api/understand/columns", { tables }),
+  fieldInfo: (path: string) => req<{ placeholder?: string; text?: string }>("GET", `/api/${path}`),
   understandOverlap: (child: string[], parent: string[]) => req<UOverlap>("POST", "/api/understand/overlap", { child, parent }),
   saveSourceUrl: (url: string) => req<{ message: string }>("PUT", "/api/config/source_url", { url }),
   setProfile: (p: { sample_rows?: number; tail?: boolean; longest?: boolean }) => req<Config>("PUT", "/api/config/profile", p),
