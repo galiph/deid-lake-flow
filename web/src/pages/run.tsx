@@ -77,6 +77,7 @@ function FieldInput({ f, v, set, run, busy }: { f: Field; v: any; set: (v: any) 
 
 export function StageCard({ k, s, focus, n, group }: { k: string; s: StageSpec; focus: boolean; n: number; group?: string }) {
   const [shown, setShown] = useState<string | null>(null);
+  const [about, setAbout] = useState(false);
   const { jobs, reloadJobs, toast, cfg } = useApp();
   const [P, setP] = useState<Record<string, any>>(() => Object.fromEntries(s.fields.map((f) => [f.key, f.default ?? ""])));
   const mine = (jobs || []).filter((j) => j.step === k && (j.pipeline || "default") === (cfg?.pipeline || "default"));
@@ -87,10 +88,11 @@ export function StageCard({ k, s, focus, n, group }: { k: string; s: StageSpec; 
   const needs = [s.snowflake && cfg && !cfg.connection.names.length ? "Snowflake settings" : "", s.spark && cfg && !cfg.license.present ? "the licence" : ""].filter(Boolean);
   return (
     <section id={`stage-${k}`} className={`panel stage ${focus ? "focus" : ""}`}>
-      <header><span className="stepno">{n}</span><h3>{s.icon} {s.label}</h3>{group && <span className="tag gray">{group}</span>}{s.snowflake && <span className="tag">Snowflake</span>}{s.spark && <span className="tag">Spark NLP</span>}<span className="grow" />
+      <header><span className="stepno">{n}</span><h3>{s.icon} {s.label}</h3>
+        <button type="button" className={`infobtn ${about ? "on" : ""}`} title={s.blurb} onClick={() => setAbout(!about)}>i</button>{group && <span className="tag gray">{group}</span>}{s.snowflake && <span className="tag">Snowflake</span>}{s.spark && <span className="tag">Spark NLP</span>}<span className="grow" />
         <button className="btn primary" disabled={running} onClick={() => start()}>{running ? "running…" : "Start"}</button></header>
       <div className="body">
-        <p className="blurb">{s.blurb}</p>
+        {about && <p className="blurb">{s.blurb}</p>}
         {needs.length > 0 && <p className="warn small">needs {needs.join(" and ")}: <a href="#/config">Config</a></p>}
         <div className="form">{s.fields.map((f) => <FieldInput key={f.key} f={f} v={P[f.key]} set={(v) => setP({ ...P, [f.key]: v })} run={start} busy={running} />)}</div>
         {mine.slice(0, 3).map((j) => <Fragment key={j.name}>

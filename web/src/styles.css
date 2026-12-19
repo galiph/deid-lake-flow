@@ -241,3 +241,6 @@ table.grid th.n { text-align: right; }
 .pstage { margin-top: 10px; }
 .pbox.todo { border-left-color: var(--amber); }
 .pbox .pwarn { color: var(--amber); font-size: 11px; line-height: 1.25; margin: 2px 0; white-space: normal; }
+.infobtn { width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line); background: transparent; color: var(--muted);
+  font: italic 600 11px/16px Georgia, serif; padding: 0; margin-left: 8px; cursor: help; }
+.infobtn:hover, .infobtn.on { color: var(--text); border-color: var(--muted); }
