@@ -205,9 +205,9 @@ def put_shift(body: dict = Body(...)):
 
 # ---------------------------------------------------------------- update
 @app.get("/api/update")
-def update_status(fetch: bool = False):
-    """the running commit; with fetch=1, the commits GitHub has that this folder does not"""
-    return UP.status(fetch=fetch)
+def update_status(fetch: bool = False, force: bool = False):
+    """the running commit; with fetch=1, the commits GitHub has that this folder does not (force=1: ask GitHub now)"""
+    return UP.status(fetch=fetch, force=force)
 
 
 @app.post("/api/update")

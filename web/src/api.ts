@@ -83,7 +83,7 @@ export interface UpdateStatus { git: boolean; commit?: string; date?: string; su
   upstream?: string | null; behind?: Commit[]; ahead?: number; checked?: number | null; error?: string }
 
 export const api = {
-  updateStatus: (fetch = false) => req<UpdateStatus>("GET", `/api/update${fetch ? "?fetch=1" : ""}`),
+  updateStatus: (fetch = false, force = false) => req<UpdateStatus>("GET", `/api/update${fetch ? `?fetch=1${force ? "&force=1" : ""}` : ""}`),
   updateNow: () => req<{ updated: boolean; message: string; from?: string; to?: string }>("POST", "/api/update"),
   system: () => req<System>("GET", "/api/system"),
   config: () => req<Config>("GET", "/api/config"),

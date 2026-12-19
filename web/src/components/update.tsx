@@ -13,6 +13,7 @@ export function UpdateButton() {
   const [busy, setBusy] = useState<"" | "checking" | "updating" | "restarting">("");
   const box = useRef<HTMLDivElement>(null);
   const check = (fetch: boolean) => api.updateStatus(fetch).then(setSt).catch(() => {});
+  // opening the box asks GitHub again (Check does too); the 10-minute poll uses the server's cache
   useEffect(() => { check(true); const t = setInterval(() => check(true), 10 * 60 * 1000); return () => clearInterval(t); }, []);
   useEffect(() => {
     const close = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setOpen(false); };
@@ -48,7 +49,7 @@ export function UpdateButton() {
 
   return (
     <div className="upd" ref={box}>
-      <button className={`chip ${behind.length ? "updchip" : ""}`} onClick={() => setOpen(!open)} title={`${st.commit} · ${st.subject}`}>
+      <button className={`chip ${behind.length ? "updchip" : ""}`} onClick={() => { if (!open) api.updateStatus(true, true).then(setSt).catch(() => {}); setOpen(!open); }} title={`${st.commit} · ${st.subject}`}>
         {busy === "restarting" ? "restarting…" : behind.length ? `⟳ Update ↑${behind.length}` : `⟳ Update · ${st.commit}`}
       </button>
       {open && <div className="updbox">
@@ -60,7 +61,7 @@ export function UpdateButton() {
           : <div className="small muted">up to date with {st.upstream || "GitHub"}{st.checked ? ` (checked ${new Date(st.checked * 1000).toLocaleTimeString()})` : ""}</div>}
         {blocked && <div className="weaknote small">cannot update now: {blocked}</div>}
         <div className="rowbtns">
-          <button className="btn" disabled={!!busy} onClick={() => { setBusy("checking"); api.updateStatus(true).then(setSt).finally(() => setBusy("")); }}>{busy === "checking" ? "checking…" : "Check"}</button>
+          <button className="btn" disabled={!!busy} onClick={() => { setBusy("checking"); api.updateStatus(true, true).then(setSt).catch((e) => toast(e.message, "err")).finally(() => setBusy("")); }}>{busy === "checking" ? "checking…" : "Check"}</button>
           <button className="btn primary" disabled={!!busy || !behind.length || !!blocked} onClick={update}>{busy === "updating" ? "updating…" : busy === "restarting" ? "restarting…" : "Update now"}</button>
         </div>
         <div className="small muted">git pull, the packages when they changed, then the app starts again. The app home (config, secrets, work, lake) is not touched.</div>

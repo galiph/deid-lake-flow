@@ -35,15 +35,16 @@ def _local() -> dict:
             "dirty": dirty}
 
 
-def status(fetch: bool = False) -> dict:
-    """the running version; with fetch, what GitHub has that this folder does not (cached 10 minutes)"""
+def status(fetch: bool = False, force: bool = False) -> dict:
+    """the running version; with fetch, what GitHub has that this folder does not (asked at most every 10 minutes,
+    always with force: the Check button)"""
     try:
         out = _local()
     except Exception as e:                                       # noqa: BLE001
         return {"git": False, "error": str(e)}
     if not out["git"]:
         return out
-    if fetch and time.time() - _cache["at"] > 600:
+    if fetch and (force or time.time() - _cache["at"] > 600):
         try:
             _git("fetch", "--quiet", "origin", timeout=60)
             _cache["error"] = None
@@ -82,7 +83,7 @@ def _packages(changed: list[str]) -> str:
 
 def update(running_jobs: list) -> dict:
     """pull, packages, then a restart a moment after the answer is sent"""
-    st = status(fetch=True)
+    st = status(fetch=True, force=True)
     if not st.get("git"):
         raise RuntimeError("this folder is not a git clone: update it by hand")
     if st["dirty"]:
