@@ -134,7 +134,14 @@ def test_source():
         finally:
             s.close()
     except Exception as e:                                       # noqa: BLE001
-        return {"ok": False, "kind": source.kind_of(c), "message": f"{type(e).__name__}: {e}"[:600]}
+        msg = f"{type(e).__name__}: {e}"[:600]
+        if source.kind_of(c) == "snowflake":                    # which settings it had (names only, never values)
+            found = sorted(_secret_names(Path(c["connection"])))
+            env = sorted(k for k, v in os.environ.items() if k.startswith("SNOWFLAKE_") and v)
+            msg += f" | saved settings: {', '.join(found) or 'none'}"
+            if env:
+                msg += f" | also set in the environment of the app (these win over the saved ones): {', '.join(env)}"
+        return {"ok": False, "kind": source.kind_of(c), "message": msg}
     return {"ok": True, "kind": source.kind_of(c), "message": msg, "seconds": round(time.time() - t0, 1)}
 
 

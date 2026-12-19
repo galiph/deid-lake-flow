@@ -22,10 +22,20 @@ export function ConfigPage() {
   const [kind, setKind] = useState("");
   const [dbPath, setDbPath] = useState("");
   const [url, setUrl] = useState("");
+  const [editing, setEditing] = useState(false);
   const [test, setTest] = useState<{ ok: boolean; message: string; seconds?: number } | "running" | null>(null);
   useEffect(() => { if (cfg) setRaw(cfg.raw); }, [cfg?.raw]);
   useEffect(() => { if (cfg) { setKind(cfg.source.kind); setDbPath(cfg.source.kind === "duckdb" ? cfg.source.where || "" : ""); } }, [cfg?.source.kind, cfg?.source.where]);
   if (!cfg) return <div className="page"><div className="empty">Loading…</div></div>;
+  const open = editing || !cfg.source.ready;       // saved settings stay closed until Edit
+  const save = async () => {                      // what is typed in the Database panel: the settings, then the choice
+    try {
+      if (kind === "snowflake" && Object.values(conn).some((v) => v.trim())) { await api.saveConnection(conn); setConn({}); }
+      await api.setSource(kind, kind === "duckdb" ? dbPath : "");
+      if (kind === "sqlalchemy" && url.trim()) { await api.saveSourceUrl(url.trim()); setUrl(""); }
+      reloadCfg(); setEditing(false); return true;
+    } catch (e: any) { toast(e.message, "err"); return false; }
+  };
   const ok = (p: Promise<any>, m: string) => p.then(() => { toast(m, "ok"); reloadCfg(); }).catch((e) => toast(e.message, "err"));
   return (
     <div className="page">
@@ -33,6 +43,15 @@ export function ConfigPage() {
       <div className="cards">
         <Panel title="Database" right={cfg.source.ready ? <span className="ok">✓ {cfg.source.kind}</span> : <span className="warn">{cfg.source.kind}: not set up</span>}>
           <p className="small muted">The database to understand and deidentify. Choose one; its settings are written to secrets/ (mode 600) and never shown again.</p>
+          {!open ? <>
+            <div className="dbsum"><b>{KINDS.find((k) => k.kind === cfg.source.kind)?.label}</b>{" "}
+              <span className="muted small">{cfg.source.kind === "snowflake" ? `saved: ${cfg.connection.names.map((n) => n.replace(/^SNOWFLAKE_/, "")).join(", ")}`
+                : cfg.source.kind === "sqlalchemy" ? "a URL is saved" : cfg.source.where}</span></div>
+            <div className="rowbtns">
+              <button className="btn" onClick={() => { setEditing(true); setKind(cfg.source.kind); setTest(null); }}>Edit</button>
+              <button className="btn primary" disabled={test === "running"} onClick={() => { setTest("running"); api.testSource().then(setTest).catch((e) => setTest({ ok: false, message: e.message })); }}>{test === "running" ? "connecting…" : "Test connection"}</button>
+            </div>
+          </> : <>
           <div className="seg wrap">{KINDS.map((k) => <button key={k.kind} className={kind === k.kind ? "on" : ""} onClick={() => { setKind(k.kind); setTest(null); }}>{k.label}</button>)}</div>
           <p className="small muted">{KINDS.find((k) => k.kind === kind)?.note}</p>
           {kind === "snowflake" && <>
@@ -47,17 +66,13 @@ export function ConfigPage() {
           </>}
           {kind === "duckdb" && <div className="form"><label className="field"><span>file on this machine</span><input className="mono" value={dbPath} onChange={(e) => setDbPath(e.target.value)} placeholder="/home/me/data/MY_DB.duckdb" /></label></div>}
           <div className="rowbtns">
-            <button className="btn primary" onClick={async () => {
-              try {
-                if (kind === "snowflake" && Object.values(conn).some((v) => v.trim())) { await api.saveConnection(conn); setConn({}); }
-                await api.setSource(kind, kind === "duckdb" ? dbPath : "");
-                if (kind === "sqlalchemy" && url.trim()) { await api.saveSourceUrl(url.trim()); setUrl(""); }
-                toast(`database: ${kind} saved`, "ok"); setTest(null); reloadCfg();
-              } catch (e: any) { toast(e.message, "err"); }
-            }}>Save</button>
-            <button className="btn" disabled={test === "running" || kind !== cfg.source.kind} title={kind !== cfg.source.kind ? "save the choice first" : ""}
-              onClick={() => { setTest("running"); api.testSource().then(setTest).catch((e) => setTest({ ok: false, message: e.message })); }}>{test === "running" ? "connecting…" : "Test connection"}</button>
+            {cfg.source.ready && <button className="btn" onClick={() => { setEditing(false); setConn({}); setUrl(""); setKind(cfg.source.kind); }}>Cancel</button>}
+            <button className="btn primary" onClick={() => save().then((ok) => ok && toast(`database: ${kind} saved`, "ok"))}>Save</button>
+            <button className="btn" disabled={test === "running"} title="saves what is typed above, then connects"
+              onClick={async () => { setTest("running"); if (!(await save())) { setTest(null); return; }
+                api.testSource().then(setTest).catch((e) => setTest({ ok: false, message: e.message })); }}>{test === "running" ? "connecting…" : "Save and test"}</button>
           </div>
+          </>}
           {test && test !== "running" && <div className={test.ok ? "oknote" : "weaknote"}>{test.ok ? "✓ " : "✗ "}{test.message}{test.seconds != null ? ` (${test.seconds}s)` : ""}</div>}
         </Panel>
         <Panel title="Paths">

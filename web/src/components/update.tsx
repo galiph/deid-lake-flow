@@ -18,7 +18,12 @@ export function UpdateButton() {
     const close = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setOpen(false); };
     document.addEventListener("mousedown", close); return () => document.removeEventListener("mousedown", close);
   }, []);
-  if (!st || !st.git) return null;
+  if (!st) return null;
+  if (!st.git) return <div className="upd" ref={box}>
+    <button className="chip" onClick={() => setOpen(!open)}>⟳ Update</button>
+    {open && <div className="updbox"><div className="weaknote small">cannot read the app's version: {st.error || "this folder is not a git clone"}.
+      Update by hand: <code>cd ~/deid-lake-flow &amp;&amp; git pull</code>, then start it again.</div></div>}
+  </div>;
   const behind = st.behind || [];
   const running = (jobs || []).filter((j) => j.status === "running").length;
   const blocked = st.dirty?.length ? `local changes in the code folder: ${st.dirty.slice(0, 3).join(", ")}` : running ? `${running} job(s) running` : "";
@@ -44,7 +49,7 @@ export function UpdateButton() {
   return (
     <div className="upd" ref={box}>
       <button className={`chip ${behind.length ? "updchip" : ""}`} onClick={() => setOpen(!open)} title={`${st.commit} · ${st.subject}`}>
-        {busy === "restarting" ? "restarting…" : behind.length ? `update ↑${behind.length}` : st.commit}
+        {busy === "restarting" ? "restarting…" : behind.length ? `⟳ Update ↑${behind.length}` : `⟳ Update · ${st.commit}`}
       </button>
       {open && <div className="updbox">
         <div className="small"><b>running</b> <span className="mono">{st.commit}</span> · {day(st.date)}<br /><span className="muted">{st.subject}</span></div>
