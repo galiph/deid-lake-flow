@@ -115,6 +115,34 @@ def set_source(path: str | Path, kind: str, db_path: str = "") -> None:
     p.write_text(new)
 
 
+def set_scope(path: str | Path, scope: dict) -> None:
+    """config.yaml's scope: (the schemas and tables to work on), the rest of the text kept; config.yaml.bak keeps the
+    old one"""
+    import re
+    if not isinstance(scope, dict) or not all(isinstance(v, list) for v in scope.values()):
+        raise ValueError('scope: {"MY_DB.MY_SCHEMA": [] or [tables]}')
+    p = Path(path)
+    text = p.read_text() if p.exists() else ""
+    lines = text.splitlines()
+    start = next((i for i, l in enumerate(lines) if re.match(r"^scope:", l)), None)
+    block = ["scope: {}"] if not scope else ["scope:"] + [
+        f"  {json.dumps(k)}: {json.dumps(sorted(v))}" for k, v in sorted(scope.items())]
+    if start is None:
+        lines += [""] + block
+    else:
+        end = start + 1
+        while end < len(lines) and lines[end].startswith((" ", "\t")):
+            end += 1
+        lines[start:end] = block
+    new = "\n".join(lines) + "\n"
+    got = (yaml.safe_load(new) or {}).get("scope") or {}
+    if {k: sorted(v) for k, v in got.items()} != {k: sorted(v) for k, v in scope.items()}:
+        raise ValueError("config.yaml: could not set scope: edit it below")
+    if p.exists():
+        p.with_suffix(".yaml.bak").write_text(text)
+    p.write_text(new)
+
+
 def apply(cfg: dict) -> None:
     """the core modules' folders from the config (call before importing deidlake.core modules), and core on sys.path:
     the core modules import each other by their flat names (import review), as in the original tool"""

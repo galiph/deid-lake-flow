@@ -70,6 +70,15 @@ def save_relations(work_dir: str, data: dict) -> None:
     _write(os.path.join(folder(work_dir), "relations.json"), data)
 
 
+def survey(work_dir: str) -> dict | None:
+    """what the role sees: {made, rows: [{database, schema, tables, views, rows, bytes, error}]}"""
+    return _read(os.path.join(folder(work_dir), "survey.json"), None)
+
+
+def save_survey(work_dir: str, data: dict) -> None:
+    _write(os.path.join(folder(work_dir), "survey.json"), data)
+
+
 def decisions(work_dir: str) -> dict:
     d = _read(os.path.join(folder(work_dir), "decisions.json"), {})
     for k in ("relations", "roots", "tables", "columns"):

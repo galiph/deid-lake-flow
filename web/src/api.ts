@@ -56,7 +56,9 @@ export interface UTable {
   reach: number; dates: string[]; person: string[]; key_column: string | null; parents: string[]; children: string[]; level: number | null;
   said: { role?: string; description?: string };
 }
+export interface SurveyRow { database: string; schema: string | null; tables: number; views: number; rows: number | null; bytes: number | null; error: string | null }
 export interface Understand {
+  survey: { made: string; kind: string; rows: SurveyRow[] } | null; scope: Record<string, string[]>;
   source: { kind: string; where: string | null; ready: boolean }; catalog: number; profiled: number; made: string | null;
   stats: { pairs: number | null; tested: number | null; skipped: number | null; errors: number | null };
   relations: URelation[]; accept: number; roles: string[]; min_containment: number;
@@ -103,6 +105,7 @@ export const api = {
   understand: () => req<Understand>("GET", "/api/understand"),
   understandAct: (body: Record<string, any>) => req<{ message: string }>("POST", "/api/understand/action", body),
   saveSourceUrl: (url: string) => req<{ message: string }>("PUT", "/api/config/source_url", { url }),
+  setScope: (scope: Record<string, string[]>) => req<Config>("PUT", "/api/config/scope", { scope }),
   setSource: (kind: string, path = "") => req<Config>("PUT", "/api/config/source", { kind, path }),
   testSource: () => req<{ ok: boolean; kind: string; message: string; seconds?: number }>("POST", "/api/config/source/test"),
 };

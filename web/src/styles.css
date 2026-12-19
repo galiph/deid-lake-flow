@@ -153,3 +153,8 @@ pre.log { background: #0a0c10; border: 1px solid var(--line); border-radius: 6px
 .updlist { margin: 0; padding-left: 16px; max-height: 180px; overflow: auto; }
 h3.sect { margin: 18px 0 8px; font-size: 14px; display: flex; gap: 10px; align-items: baseline; }
 .dbsum { margin: 4px 0; line-height: 1.6; }
+/* understand: survey */
+.survtop { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; } .survtop input { width: 220px; }
+table.survey td:nth-child(n+3), table.survey th:nth-child(n+3) { text-align: right; }
+table.survey tr.survdb td { border-top: 1px solid var(--line); } table.survey tr.survdb a { cursor: pointer; }
+table.survey td.survschema { padding-left: 22px; } table.survey tr.on td { background: #1a2433; }

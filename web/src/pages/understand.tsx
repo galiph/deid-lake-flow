@@ -4,6 +4,7 @@
 import { Fragment, useState } from "react";
 import { api, type URelation, type URoot, type UTable, type Understand } from "../api";
 import { Bar, JobLine, Panel } from "../components/ui";
+import { Survey } from "../components/survey";
 import { num, useApp, usePoll } from "../util";
 
 const ROLE_HUE: Record<string, number> = { hub: 215, event: 270, detail: 190, bridge: 35, lookup: 130, alone: 0 };
@@ -61,9 +62,14 @@ export function UnderstandPage() {
           : <button className="btn" disabled={!!job("scan") || !d.source.ready} onClick={() => start("scan")}>{job("scan") ? "scanning…" : "Scan"}</button>}
         <button className="btn primary" disabled={!!job("relations") || !d.catalog} onClick={() => start("relations")}>{job("relations") ? "finding…" : "Find relations"}</button>
       </div>
-      {["scan", "relations"].map((s) => job(s) && <JobLine key={s} j={job(s)!} />)}
+      {["survey", "scan", "relations"].map((s) => job(s) && <JobLine key={s} j={job(s)!} />)}
       {!d.source.ready && <div className="weaknote">Choose the database and set its connection on the <a href="#/config">Config</a> page.</div>}
-      {!d.catalog && <div className="empty">No catalog yet: {snow ? "run Discover and Profile on the Run page" : "press Scan"}, then Find relations.</div>}
+      <Survey d={d} busy={!!job("survey")} start={() => start("survey")} toast={toast} reload={reload} />
+      {d.survey && !d.catalog && <Panel title="2 · Read the chosen schemas">
+        <p className="muted">{Object.keys(d.scope || {}).length ? `${Object.keys(d.scope).length} schemas in the scope. ` : "No scope: everything the role sees (can be long). "}
+          {snow ? <>Run <b>Discover</b> (names and types of the tables and columns), then <b>Profile</b> (counts computed in Snowflake) on the <a href="#/run/discover">Run page</a>. </>
+            : <>Press <b>Scan</b> above. </>}Then come back and press Find relations.</p>
+      </Panel>}
 
       {g && <div className="cols">
         <div>

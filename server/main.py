@@ -121,6 +121,16 @@ def put_source(body: dict = Body(...)):
     return get_config()
 
 
+@app.put("/api/config/scope")
+def put_scope(body: dict = Body(...)):
+    """{scope: {"MY_DB.MY_SCHEMA": []}}: the schemas (and tables) to work on, written into config.yaml"""
+    try:
+        C.set_scope(cfg()["_path"], body.get("scope") or {})
+    except ValueError as e:
+        bad(e)
+    return get_config()
+
+
 @app.post("/api/config/source/test")
 def test_source():
     """connect to the chosen database and say what is there (counts and names of the server, never data)"""

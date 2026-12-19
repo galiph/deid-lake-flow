@@ -1,0 +1,8 @@
+label: Survey
+icon: "◌"
+order: 5
+fields: []
+blurb: >
+  The first step on a database nobody has explained: which databases and schemas the role sees, with the number of
+  tables and views, rows and bytes of each (names and counts from INFORMATION_SCHEMA, no table data). Choose the
+  schemas to work on from it on the Understand page; Discover and Profile then read only those.

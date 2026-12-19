@@ -36,7 +36,7 @@ cd ~/deid-lake-flow && ./setup.sh
 ```
 It installs Python 3.10 and the app's exact package versions into `~/deid-lake-flow/.venv`, makes the app home
 `~/deid-home` with its `config.yaml`, and ends with the machine check. Done when no line says `FAIL`; the `later`
-lines (Spark NLP, Java) are for the deid only, step 13. (To keep the app home somewhere else:
+lines (Spark NLP, Java) are for the deid only, step 14. (To keep the app home somewhere else:
 `export DEIDLAKE_HOME=/path` in `~/.bashrc` before this step, outside `~/deid-lake-flow`.)
 
 **4. Start.**
@@ -57,10 +57,15 @@ no licence, no date shift, no Spark.
 
 ## B. Explore the database (read only: names, counts, relations)
 
-**6. Run page → Catalog → Discover**, then **Profile**. Discover reads names and types only. Profile counts inside
-Snowflake; only aggregates come back. Done when both jobs are `done` (the Jobs page shows the log).
+**6. Understand page → Survey.** We know nothing yet, not even the names of the databases. Survey lists every
+database and schema the connection sees, with its tables, views, rows and size (names and counts only, no table data).
+Tick the schemas to look into, then **Use as scope** (written into `config.yaml`). Done when the scope is saved.
 
-**7. Understand page → Find relations.** Then:
+**7. Run page → Catalog → Discover**, then **Profile**. Discover reads the names and types of the tables and columns of
+the scope only. Profile counts inside Snowflake; only aggregates come back. Done when both jobs are `done` (the Jobs page
+shows the log).
+
+**8. Understand page → Find relations.** Then:
 - **to check**: confirm ✓ or reject ✗ each one.
 - **names mislead**: read them. These are columns whose name promises a link that the values do not keep.
 - **Roots**: confirm the patient root (and the visit root), or choose another table.
@@ -71,23 +76,23 @@ and tables that really have no patient.
 
 ## C. Decide every column
 
-**8. Run page → Review → Classify.** Done when the job says how many columns go to review.
+**9. Run page → Review → Classify.** Done when the job says how many columns go to review.
 
-**9. Run page → Rare values** (optional; it gives the review the least frequent values).
+**10. Run page → Rare values** (optional; it gives the review the least frequent values).
 
-**10. Review page.** Go table by table until every table shows "all approved". Use the keys `o n i m a t h f` to
+**11. Review page.** Go table by table until every table shows "all approved". Use the keys `o n i m a t h f` to
 decide, `p` to approve. Columns are never dropped: `m` (masked) keeps a column but hides its values.
 
-**11. Review page → Build map.** Done when the Tables page shows the tables as "ready for deid".
+**12. Review page → Build map.** Done when the Tables page shows the tables as "ready for deid".
 
 ## D. Deidentify (later, when every column is decided)
 
-**12. Config page → Later: deid.**
+**13. Config page → Later: deid.**
 1. **Licence**: upload the Spark NLP for Healthcare licence JSON.
 2. **Date shift**: days and seconds. Save it once. Every table deidentified later uses it, so do not change it after
    the first deid (tables made with two shifts do not join on dates).
 
-**13. Spark NLP for Healthcare** (the versions the licence names; Java must be there: `java -version`).
+**14. Spark NLP for Healthcare** (the versions the licence names; Java must be there: `java -version`).
 
 ```bash
 pkill -f "server --port 8767"; cd ~/deid-lake-flow && ./setup.sh
@@ -95,7 +100,7 @@ PORT=8767 nohup ./run.sh > ~/deid-home/app.log 2>&1 &
 ```
 Done when the check ends with `ready`. The licence's secret is used for the download and never printed.
 
-**14. Tables page → Run**, one table at a time: map → check → deid → compare → verify.
+**15. Tables page → Run**, one table at a time: map → check → deid → compare → verify.
 - A **check BLOCK** stops the run before deid. Open the row to see why, fix the decision on the Review page, then
   Build map and Run again.
 - **compare**: the share of PHI cells the deid changed. A PHI column that is "not changed" is a problem.

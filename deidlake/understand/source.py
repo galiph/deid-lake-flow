@@ -153,6 +153,19 @@ class DuckDBSource(_SqlSource):
         sample = f" USING SAMPLE {int(n)} ROWS" if (t.get("rows") or 0) > n else ""
         return self.con.execute(f"SELECT {cols} FROM {self._table(t['database'], t['schema'], t['table'])}{sample}").fetchdf()
 
+    def survey(self, say=print):
+        rows = self._rows("SELECT table_catalog, table_schema, table_type, COUNT(*) FROM information_schema.tables "
+                          "WHERE table_schema NOT IN ('information_schema', 'pg_catalog') GROUP BY 1, 2, 3")
+        sizes = {(r[0], r[1]): r[2] for r in self._rows(
+            "SELECT database_name, schema_name, SUM(estimated_size) FROM duckdb_tables() GROUP BY 1, 2")}
+        out = {}
+        for db, schema, ttype, n in rows:
+            e = out.setdefault((db, schema), {"database": db, "schema": schema, "tables": 0, "views": 0,
+                                              "rows": sizes.get((db, schema)), "bytes": None, "error": None})
+            e["views" if "VIEW" in str(ttype).upper() else "tables"] += int(n)
+        say(f"{len(out)} schemas")
+        return sorted(out.values(), key=lambda e: (e["database"], e["schema"]))
+
     def test(self):
         n = self._rows("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema NOT IN ('information_schema', 'pg_catalog')")[0][0]
         return f"DuckDB {self.path}: {n} tables"
@@ -190,6 +203,33 @@ class SnowflakeSource(_SqlSource):
                 r = dict(zip(names, r))
                 out.append(((r["fk_database_name"], r["fk_schema_name"], r["fk_table_name"], r["fk_column_name"]),
                             (r["pk_database_name"], r["pk_schema_name"], r["pk_table_name"], r["pk_column_name"])))
+        return out
+
+    SKIP = ("SNOWFLAKE", "SNOWFLAKE_SAMPLE_DATA")             # Snowflake's own databases
+
+    def survey(self, say=print):
+        """every database the role sees, per schema: tables, views, rows and bytes (INFORMATION_SCHEMA: names and
+        counts only, no table data)"""
+        self.cur.execute("SHOW DATABASES")
+        i = [d[0] for d in self.cur.description].index("name")
+        dbs = [r[i] for r in self.cur.fetchall() if r[i] not in self.SKIP]
+        say(f"{len(dbs)} databases")
+        out = []
+        for k, db in enumerate(dbs, 1):
+            try:
+                rows = self._rows(f"""SELECT TABLE_SCHEMA, SUM(IFF(TABLE_TYPE ILIKE '%VIEW%', 0, 1)),
+                                         SUM(IFF(TABLE_TYPE ILIKE '%VIEW%', 1, 0)), SUM(ROW_COUNT), SUM(BYTES)
+                                  FROM {_q(db)}.INFORMATION_SCHEMA.TABLES
+                                  WHERE TABLE_SCHEMA <> 'INFORMATION_SCHEMA' GROUP BY 1""")
+                for schema, t, v, n, b in rows:
+                    out.append({"database": db, "schema": schema, "tables": int(t or 0), "views": int(v or 0),
+                                "rows": int(n) if n is not None else None, "bytes": int(b) if b is not None else None,
+                                "error": None})
+                say(f"{k}/{len(dbs)} survey {db}: {len(rows)} schemas")
+            except Exception as e:                               # noqa: BLE001 (no access to one: go on)
+                out.append({"database": db, "schema": None, "tables": 0, "views": 0, "rows": None, "bytes": None,
+                            "error": str(e).splitlines()[0][:200]})
+                say(f"{k}/{len(dbs)} survey {db}: no access")
         return out
 
     def test(self):
@@ -270,6 +310,20 @@ class SqlAlchemySource(Source):
         with self.engine.connect() as con:
             tried, found = con.execute(q).one()
         return int(tried or 0), int(found or 0)
+
+    def survey(self, say=print):
+        insp, out = self.sa.inspect(self.engine), []
+        for schema in insp.get_schema_names():
+            if schema.lower() in ("information_schema", "pg_catalog", "sys"):
+                continue
+            try:
+                out.append({"database": self.db, "schema": schema, "tables": len(insp.get_table_names(schema=schema)),
+                            "views": len(insp.get_view_names(schema=schema)), "rows": None, "bytes": None, "error": None})
+            except Exception as e:                               # noqa: BLE001
+                out.append({"database": self.db, "schema": schema, "tables": 0, "views": 0, "rows": None, "bytes": None,
+                            "error": str(e).splitlines()[0][:200]})
+        say(f"{len(out)} schemas")
+        return out
 
     def test(self):
         with self.engine.connect():
