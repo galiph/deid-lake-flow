@@ -60,6 +60,8 @@ def load(path: str | Path = DEFAULT_CONFIG) -> dict:
     cfg.setdefault("spark", {})
     cfg.setdefault("scope", {})
     cfg.setdefault("defaults", {})
+    prof = cfg.get("profile") if isinstance(cfg.get("profile"), dict) else {}
+    cfg["profile"] = {**prof, "sample_rows": int(prof.get("sample_rows", 1_000_000) or 0)}
     src = cfg.setdefault("source", {}) or {}
     cfg["source"] = src
     for k in ("path", "url_file"):
@@ -138,6 +140,41 @@ def set_scope(path: str | Path, scope: dict) -> None:
     got = (yaml.safe_load(new) or {}).get("scope") or {}
     if {k: sorted(v) for k, v in got.items()} != {k: sorted(v) for k, v in scope.items()}:
         raise ValueError("config.yaml: could not set scope: edit it below")
+    if p.exists():
+        p.with_suffix(".yaml.bak").write_text(text)
+    p.write_text(new)
+
+
+NO_SAMPLE = 10 ** 15     # sample_rows 0: larger than any table, so no table is sampled
+
+
+def sample_rows(cfg: dict, asked=None) -> int:
+    """the rows a profile reads at most per table: a job's own value, else config.yaml profile.sample_rows; 0 = all"""
+    n = int(asked) if asked not in (None, "") else int(cfg["profile"]["sample_rows"])
+    return NO_SAMPLE if n <= 0 else n
+
+
+def set_profile(path: str | Path, sample_rows: int) -> None:
+    """config.yaml's profile: block (sample_rows), the rest of the text kept; config.yaml.bak keeps the old one"""
+    import re
+    n = int(sample_rows)
+    if n < 0 or (0 < n < 1000):
+        raise ValueError("sample rows: 0 (never sample) or at least 1000")
+    p = Path(path)
+    text = p.read_text() if p.exists() else ""
+    lines = text.splitlines()
+    start = next((i for i, l in enumerate(lines) if re.match(r"^profile:", l)), None)
+    if start is None:
+        lines += ["", "profile:", f"  sample_rows: {n}"]
+    else:
+        end = start + 1
+        while end < len(lines) and lines[end].startswith((" ", "\t")):
+            end += 1
+        body = [l for l in lines[start + 1:end] if not re.match(r"^\s+sample_rows:", l)]
+        lines[start:end] = ["profile:", f"  sample_rows: {n}"] + body
+    new = "\n".join(lines) + "\n"
+    if int(((yaml.safe_load(new) or {}).get("profile") or {}).get("sample_rows", -1)) != n:
+        raise ValueError("config.yaml: could not set profile.sample_rows: edit it below")
     if p.exists():
         p.with_suffix(".yaml.bak").write_text(text)
     p.write_text(new)

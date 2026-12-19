@@ -181,3 +181,5 @@ td.ellip { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-sp
 .steps .step { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; min-width: 180px; }
 .steps .step.done { border-color: var(--done-line); } .steps .step.next { border-color: var(--blue); }
 .steps .step .btn { margin-top: 4px; }
+.chiplist { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.cols > * { min-width: 0; }

@@ -27,6 +27,11 @@ understand: {}
 #    patient: [PERSON, PATIENT, MRN, MEMBER]
 #    visit: [ENCOUNTER, VISIT, ADMISSION]
 
+# Profile: a table with more rows than sample_rows is profiled on a sample of about that many rows (the counts are then
+# estimates); 0 = never sample (every row counted, slower on big tables). Set it on the Config page.
+profile:
+  sample_rows: 1000000
+
 # the tables to work on (Discover, Profile, Classify, Deid); {} = everything visible. For example:
 #   scope:
 #     MY_DB.MY_SCHEMA: [MY_TABLE, MY_PREFIX_*]     # [] = every table of the schema

@@ -4,7 +4,7 @@ order: 20
 fields:
   - {key: scope, label: "tables (empty = config.yaml scope)", type: textarea, rows: 4, default: "",
      placeholder: "MY_DB.MY_SCHEMA: [MY_TABLE, MY_PREFIX_*]", help: "YAML: schema -> tables (* = wildcard, [] = every table)"}
-  - {key: sample_rows, label: "sample rows (larger tables are sampled)", type: int, default: 1000000}
+  - {key: sample_rows, label: "sample rows (empty = the Config page setting; 0 = never sample)", type: int, default: ""}
   - {key: restart, label: profile again tables that are done, type: bool, default: false}
 blurb: >
   Column profiles counted inside the database: counts, lengths, value shapes, detector hits and the most frequent

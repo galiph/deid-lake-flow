@@ -75,7 +75,7 @@ def get_config():
     lic = Path(c["license"])
     lic_keys = sorted(k for k, v in json.loads(lic.read_text()).items() if v) if lic.exists() else []
     return {"path": c["_path"], "home": c["_home"], "work_dir": c["work_dir"], "lake_dir": c["lake_dir"],
-            "runs_dir": c["runs_dir"], "python": c["python"], "check": C.check(c), "scope": c.get("scope") or {},
+            "runs_dir": c["runs_dir"], "python": c["python"], "check": C.check(c), "scope": c.get("scope") or {}, "profile": c["profile"],
             "license": {"path": str(lic), "present": lic.exists(), "keys": lic_keys},
             "connection": {"path": c["connection"], "names": _secret_names(Path(c["connection"]))},
             "shift": {"path": c["shift"], "present": Path(c["shift"]).exists()}, "source": _source(c),
@@ -127,6 +127,16 @@ def put_scope(body: dict = Body(...)):
     try:
         C.set_scope(cfg()["_path"], body.get("scope") or {})
     except ValueError as e:
+        bad(e)
+    return get_config()
+
+
+@app.put("/api/config/profile")
+def put_profile(body: dict = Body(...)):
+    """{sample_rows: n}: Profile samples tables larger than n rows (0 = never), written into config.yaml"""
+    try:
+        C.set_profile(cfg()["_path"], body.get("sample_rows"))
+    except (ValueError, TypeError) as e:
         bad(e)
     return get_config()
 

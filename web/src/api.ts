@@ -10,7 +10,7 @@ export interface Field { key: string; label: string; type: "text" | "int" | "flo
   default?: any; options?: string[]; help?: string; placeholder?: string; rows?: number; required?: boolean }
 export interface StageSpec { label: string; group: string; icon: string; blurb: string; hidden: boolean; spark: boolean; snowflake: boolean; fields: Field[] }
 export interface Config {
-  path: string; home: string; work_dir: string; lake_dir: string; runs_dir: string; python: string; raw: string; scope: Record<string, string[]>;
+  path: string; home: string; work_dir: string; lake_dir: string; runs_dir: string; python: string; raw: string; scope: Record<string, string[]>; profile: { sample_rows: number };
   check: { name: string; value: string; exists: boolean | null }[];
   license: { path: string; present: boolean; keys: string[] }; connection: { path: string; names: string[] }; shift: { path: string; present: boolean }; source: { kind: string; where: string | null; ready: boolean };
   stages: Record<string, StageSpec>; groups: { key: string; label: string; stages: string[] }[];
@@ -113,6 +113,7 @@ export const api = {
   understand: () => req<Understand>("GET", "/api/understand"),
   understandAct: (body: Record<string, any>) => req<{ message: string }>("POST", "/api/understand/action", body),
   saveSourceUrl: (url: string) => req<{ message: string }>("PUT", "/api/config/source_url", { url }),
+  setProfile: (sample_rows: number) => req<Config>("PUT", "/api/config/profile", { sample_rows }),
   setScope: (scope: Record<string, string[]>) => req<Config>("PUT", "/api/config/scope", { scope }),
   setSource: (kind: string, path = "") => req<Config>("PUT", "/api/config/source", { kind, path }),
   testSource: () => req<{ ok: boolean; kind: string; message: string; seconds?: number }>("POST", "/api/config/source/test"),

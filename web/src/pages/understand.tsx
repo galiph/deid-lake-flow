@@ -31,6 +31,7 @@ export function UnderstandPage() {
   const [d, reload] = usePoll(api.understand, 5000);
   const [filter, setFilter] = useState<Filter>("accepted");
   const [open, setOpen] = useState<string | null>(null);
+  const [allUnreached, setAllUnreached] = useState(false);
   const act = async (body: Record<string, any>) => {
     try { const r = await api.understandAct(body); toast(r.message, "ok"); reload(); } catch (e: any) { toast(e.message, "err"); }
   };
@@ -81,9 +82,10 @@ export function UnderstandPage() {
                     <span className="muted small"> {num(byKey[n.table]?.rows)} rows · {n.via} → {short(n.parent)}.{n.to}</span>
                   </div>))}
               </div>
-              {g.unreached.length > 0 && <div className="small" style={{ marginTop: 8 }}>
-                <span className="muted">Not linked to the patient ({g.unreached.length}): </span>
-                {g.unreached.map((k) => <span key={k} className="nowrap">{short(k)} {d.made ? <Role r={byKey[k]?.role || "alone"} /> : <span className="chip gray" title="Find relations has not run yet">not measured</span>} </span>)}
+              {g.unreached.length > 0 && <div className="small chiplist" style={{ marginTop: 8 }}>
+                <span className="muted">{d.made ? `Not linked to the patient (${g.unreached.length}):` : `Not measured yet: Find relations has not run (${g.unreached.length} tables):`}</span>
+                {(allUnreached ? g.unreached : g.unreached.slice(0, 40)).map((k) => <span key={k} className="nowrap">{short(k)}{d.made && <> <Role r={byKey[k]?.role || "alone"} /></>}</span>)}
+                {g.unreached.length > 40 && <a onClick={() => setAllUnreached(!allUnreached)}>{allUnreached ? "show fewer" : `+ ${g.unreached.length - 40} more`}</a>}
               </div>}
             </>}
           </Panel>

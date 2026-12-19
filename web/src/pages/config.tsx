@@ -75,6 +75,7 @@ export function ConfigPage() {
           </>}
           {test && test !== "running" && <div className={test.ok ? "oknote" : "weaknote"}>{test.ok ? "✓ " : "✗ "}{test.message}{test.seconds != null ? ` (${test.seconds}s)` : ""}</div>}
         </Panel>
+        <ProfileSettings />
         <Appearance />
         <Panel title="Paths">
           <table className="grid small"><tbody>
@@ -117,6 +118,31 @@ function Appearance() {
       <div className="seg">{(["dark", "light"] as Theme[]).map((x) =>
         <button key={x} className={t === x ? "on" : ""} onClick={() => pick(x)}>{x === "dark" ? "☾ Dark" : "☀ Light"}</button>)}</div>
       <p className="muted small">Kept in this browser; other browsers keep their own.</p>
+    </Panel>
+  );
+}
+
+/** Profile: how many rows a table is profiled on at most (config.yaml profile.sample_rows) */
+function ProfileSettings() {
+  const { cfg, reloadCfg, toast } = useApp();
+  const cur = cfg?.profile?.sample_rows ?? 1000000;
+  const [v, setV] = useState(String(cur));
+  useEffect(() => setV(String(cur)), [cur]);
+  const n = Number(v.replace(/[ ,._]/g, ""));
+  const valid = Number.isInteger(n) && (n === 0 || n >= 1000);
+  const save = () => api.setProfile(n).then(() => { toast(n ? `Profile: tables over ${n.toLocaleString()} rows are sampled` : "Profile: every row counted", "ok"); reloadCfg(); })
+    .catch((e) => toast(e.message, "err"));
+  return (
+    <Panel title="Profile" right={<span className="muted small">now {cur ? `${cur.toLocaleString()} rows` : "no sampling"}</span>}>
+      <div className="rowbtns">
+        <label className="small">sample rows <input value={v} onChange={(e) => setV(e.target.value)} style={{ width: 130 }} /></label>
+        {[100000, 1000000, 10000000, 0].map((x) => <button key={x} className="btn small" onClick={() => setV(String(x))}>{x ? x.toLocaleString() : "never"}</button>)}
+        <span className="grow" />
+        <button className="btn primary" disabled={!valid || n === cur} onClick={save}>Save</button>
+      </div>
+      <p className="muted small">A table with more rows is profiled on a sample of about this many rows inside the database; its counts are then
+        estimates and the table is marked "sample". 0 = never sample: every row is counted (slower on big tables).
+        {!valid && <span className="warn"> 0, or at least 1,000.</span>}</p>
     </Panel>
   );
 }
