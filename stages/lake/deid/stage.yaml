@@ -4,8 +4,7 @@ order: 20
 spark: true
 snowflake: true
 fields:
-  - {key: scope, label: "tables (empty = config.yaml scope)", type: textarea, rows: 4, default: "",
-     placeholder: "MY_DB.MY_SCHEMA: [MY_TABLE, MY_PREFIX_*]", help: "YAML: schema -> tables (* = wildcard, [] = every table)"}
+  - {key: scope, label: "tables (none ticked = the whole scope)", type: scope, default: ""}
   - {key: restart, label: deidentify again tables that are done, type: bool, default: false}
 blurb: >
   Every table with a finished map into the lake: unload the columns (all of them: none is dropped), dates as ISO and

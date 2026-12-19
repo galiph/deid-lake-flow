@@ -18,7 +18,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent
-FIELD_TYPES = ("text", "int", "float", "select", "textarea", "bool", "table")
+FIELD_TYPES = ("text", "int", "float", "select", "textarea", "bool", "table", "scope")
 
 
 @lru_cache(maxsize=1)
@@ -89,6 +89,10 @@ def build(cfg: dict, key: str, P: dict) -> tuple[dict, str]:
         if f.get("required") and params.get(f["key"]) in (None, ""):
             raise ValueError(f"{f['label']}: a value is needed")
     shown = ", ".join(f"{k}={v}" for k, v in params.items() if v not in (None, "", False) and not isinstance(v, (dict, list)))
+    sc = params.get("scope")
+    if isinstance(sc, dict) and sc:
+        picked = " · ".join(k.rpartition(".")[2] + (f" ({len(v)} tables)" if v else "") for k, v in sorted(sc.items()))
+        shown = ", ".join(x for x in (shown, f"only {picked}") if x)
     return params, s["label"].lower() + (f" · {shown}" if shown else "")
 
 

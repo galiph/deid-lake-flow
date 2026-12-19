@@ -22,14 +22,15 @@ order: 20                      # place in its category
 snowflake: true                # needs the Snowflake settings (a hint on the page)
 spark: false                   # needs Spark NLP for Healthcare and the licence
 fields:                        # the settings form
-  - {key: scope, label: tables, type: textarea, rows: 4, default: "", help: "YAML: schema -> tables"}
+  - {key: scope, label: tables, type: scope, default: ""}
   - {key: restart, label: again, type: bool, default: false}
   - {key: table, label: table, type: table, required: true}
 blurb: >
   The text on the card.
 ```
 
-Field types: `text`, `int`, `float`, `select` (`options`), `textarea` (`rows`), `bool`, `table` (`MY_DB.MY_SCHEMA.MY_TABLE`).
+Field types: `text`, `int`, `float`, `select` (`options`), `textarea` (`rows`), `bool`, `table` (`MY_DB.MY_SCHEMA.MY_TABLE`), `scope` (the saved scope's schemas and tables to tick;
+none ticked = the whole scope; the job gets `{"MY_DB.MY_SCHEMA": [] or [tables]}`, read with `common.scope_of`).
 
 ## run.py
 

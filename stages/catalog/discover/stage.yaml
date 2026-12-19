@@ -3,8 +3,7 @@ icon: "⌕"
 order: 10
 fields:
   - {key: databases, label: "databases (comma separated, empty = every one the role sees)", type: text, default: ""}
-  - {key: scope, label: "tables (empty = config.yaml scope)", type: textarea, rows: 4, default: "",
-     placeholder: "MY_DB.MY_SCHEMA: [MY_TABLE, MY_PREFIX_*]", help: "YAML: schema -> tables (* = wildcard, [] = every table)"}
+  - {key: scope, label: "tables (none ticked = the whole scope)", type: scope, default: ""}
 blurb: >
   Which tables and columns the scope holds, with their types (the database's catalog: names only, no table data).
   Writes work/catalog/tables.parquet and columns.parquet.

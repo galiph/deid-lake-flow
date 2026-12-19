@@ -5,7 +5,58 @@ import { api, type Field, type StageSpec } from "../api";
 import { JobLine } from "../components/ui";
 import { useApp } from "../util";
 
+type Chosen = Record<string, string[]>;      // "DB.SCHEMA" -> [] (the whole schema) or the tables ticked
+
+/** the scope's schemas and tables to tick; nothing ticked = the whole scope (the value is then "") */
+function ScopeChooser({ v, set }: { v: any; set: (v: any) => void }) {
+  const [d, setD] = useState<Awaited<ReturnType<typeof api.scopeTables>> | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  useEffect(() => { api.scopeTables().then(setD).catch(() => setD({ schemas: [], discovered: false })); }, []);
+  const picked: Chosen = v && typeof v === "object" ? v : {};
+  const put = (p: Chosen) => set(Object.keys(p).length ? p : "");
+  const n = Object.keys(picked).length;
+  if (!d) return <div className="muted small">loading the scope…</div>;
+  if (!d.schemas.length) return <div className="muted small">No scope saved: the job works on everything. Choose the scope on the <a href="#/understand">Understand</a> page.</div>;
+  const toggleSchema = (s: string) => { const p = { ...picked }; if (s in p) delete p[s]; else p[s] = []; put(p); };
+  const toggleTable = (s: string, t: string, all: string[]) => {
+    const p = { ...picked };
+    const cur = s in p ? (p[s].length ? p[s] : all) : [];
+    const next = cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t];
+    if (!next.length) delete p[s]; else p[s] = next.length === all.length ? [] : next.sort();
+    put(p);
+  };
+  return (
+    <div className="picker">
+      <div className="small muted">{n ? `${n} of ${d.schemas.length} schemas chosen` : `nothing ticked: the whole scope (${d.schemas.length} schemas)`}
+        {n > 0 && <> · <a onClick={() => put({})}>clear</a></>}</div>
+      {d.schemas.map(({ schema, tables }) => {
+        const all = tables.map((t) => t.table);
+        const mine = schema in picked ? (picked[schema].length ? picked[schema] : all) : [];
+        const state = !mine.length ? "" : mine.length === all.length || !all.length ? "all" : "some";
+        const shown = tables.filter((t) => !q || t.table.toUpperCase().includes(q.toUpperCase()));
+        return (
+          <div key={schema} className="pickschema">
+            <div className="pickrow">
+              <input type="checkbox" checked={state === "all"} ref={(e) => { if (e) e.indeterminate = state === "some"; }} onChange={() => toggleSchema(schema)} />
+              <a onClick={() => setOpen(open === schema ? null : schema)}>{open === schema ? "▾" : "▸"} {schema}</a>
+              <span className="muted small">{all.length ? `${state === "some" ? `${mine.length} of ` : ""}${all.length} tables` : d.discovered ? "no tables found" : "tables known after Discover"}</span>
+            </div>
+            {open === schema && all.length > 0 && <div className="picktables">
+              {all.length > 15 && <input className="small" placeholder="find a table" value={q} onChange={(e) => setQ(e.target.value)} />}
+              <div className="scrollbox">{shown.map((t) => (
+                <label key={t.table} className="pickrow small"><input type="checkbox" checked={mine.includes(t.table)} onChange={() => toggleTable(schema, t.table, all)} />
+                  {t.table}<span className="muted">{t.rows == null ? "" : `${t.rows.toLocaleString()} rows`}</span></label>))}</div>
+            </div>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function FieldInput({ f, v, set }: { f: Field; v: any; set: (v: any) => void }) {
+  if (f.type === "scope") return <div className="field"><span>{f.label}</span><ScopeChooser v={v} set={set} /></div>;
   if (f.type === "bool") return <label className="check"><input type="checkbox" checked={!!v} onChange={(e) => set(e.target.checked)} /> {f.label}</label>;
   const input = f.type === "textarea" ? <textarea rows={f.rows || 3} value={v ?? ""} placeholder={f.placeholder} onChange={(e) => set(e.target.value)} />
     : f.type === "select" ? <select value={v ?? ""} onChange={(e) => set(e.target.value)}>{(f.options || []).map((o) => <option key={o}>{o}</option>)}</select>

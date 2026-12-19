@@ -121,6 +121,23 @@ def put_source(body: dict = Body(...)):
     return get_config()
 
 
+@app.get("/api/scope/tables")
+def scope_tables():
+    """the scope's schemas and, once Discover ran, their tables (names and row counts only): what a job can be kept to"""
+    import discover as core
+    from deidlake.understand import store
+    c = cfg()
+    scope = C.scope(c) or {}
+    keep = core.selector(scope or None)
+    tables, _, _ = store.catalog(c["work_dir"])
+    out: dict[str, list] = {k: [] for k in scope}
+    for t in tables:
+        if keep(t["schema"], t["table"], t["database"]):
+            out.setdefault(f"{t['database']}.{t['schema']}", []).append({"table": t["table"], "rows": t.get("rows")})
+    return {"schemas": [{"schema": k, "tables": sorted(v, key=lambda x: x["table"])} for k, v in sorted(out.items())],
+            "discovered": bool(tables)}
+
+
 @app.put("/api/config/scope")
 def put_scope(body: dict = Body(...)):
     """{scope: {"MY_DB.MY_SCHEMA": []}}: the schemas (and tables) to work on, written into config.yaml"""

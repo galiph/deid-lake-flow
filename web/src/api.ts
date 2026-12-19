@@ -6,7 +6,7 @@ export interface Job {
   name: string; step: string; label: string; params: Record<string, any>; status: JobStatus; started: number | null;
   duration: number; progress: Progress | null; result: string | null; error: string | null; log?: string;
 }
-export interface Field { key: string; label: string; type: "text" | "int" | "float" | "select" | "textarea" | "bool" | "table";
+export interface Field { key: string; label: string; type: "text" | "int" | "float" | "select" | "textarea" | "bool" | "table" | "scope";
   default?: any; options?: string[]; help?: string; placeholder?: string; rows?: number; required?: boolean }
 export interface StageSpec { label: string; group: string; icon: string; blurb: string; hidden: boolean; spark: boolean; snowflake: boolean; fields: Field[] }
 export interface Config {
@@ -114,6 +114,7 @@ export const api = {
   understandAct: (body: Record<string, any>) => req<{ message: string }>("POST", "/api/understand/action", body),
   saveSourceUrl: (url: string) => req<{ message: string }>("PUT", "/api/config/source_url", { url }),
   setProfile: (p: { sample_rows?: number; tail?: boolean; longest?: boolean }) => req<Config>("PUT", "/api/config/profile", p),
+  scopeTables: () => req<{ schemas: { schema: string; tables: { table: string; rows: number | null }[] }[]; discovered: boolean }>("GET", "/api/scope/tables"),
   setScope: (scope: Record<string, string[]>) => req<Config>("PUT", "/api/config/scope", { scope }),
   setSource: (kind: string, path = "") => req<Config>("PUT", "/api/config/source", { kind, path }),
   testSource: () => req<{ ok: boolean; kind: string; message: string; seconds?: number }>("POST", "/api/config/source/test"),

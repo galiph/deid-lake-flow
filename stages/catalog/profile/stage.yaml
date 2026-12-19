@@ -2,9 +2,7 @@ label: Profile
 icon: "▤"
 order: 20
 fields:
-  - {key: scope, label: "tables (empty = config.yaml scope)", type: textarea, rows: 4, default: "",
-     placeholder: "MY_DB.MY_SCHEMA: [MY_TABLE, MY_PREFIX_*]", help: "YAML: schema -> tables (* = wildcard, [] = every table)"}
-  - {key: sample_rows, label: "sample rows (empty = the Config page setting; 0 = never sample)", type: int, default: ""}
+  - {key: scope, label: "tables (none ticked = the whole scope)", type: scope, default: ""}
   - {key: restart, label: profile again tables that are done, type: bool, default: false}
 blurb: >
   Column profiles counted inside the database: counts, lengths, value shapes, detector hits and the head (most frequent

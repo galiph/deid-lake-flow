@@ -191,3 +191,8 @@ td.ellip { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-sp
 .ticks { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
 .ticks label { display: flex; gap: 6px; align-items: center; }
 .themebtn { min-width: 28px; padding: 2px 6px; }
+.picker { display: flex; flex-direction: column; gap: 4px; }
+.pickrow { display: flex; gap: 8px; align-items: center; }
+.pickrow .muted { margin-left: auto; }
+.picktables { margin: 4px 0 6px 24px; display: flex; flex-direction: column; gap: 4px; }
+.picktables .scrollbox { max-height: 260px; padding: 4px 8px; }
