@@ -19,7 +19,7 @@ export interface StepTimes { step: string; runs: number; done: number; total: nu
 export interface TimedTable { schema: string; table: string; label: string; seconds: number; rows: number | null; cols: number | null; sampled: boolean; failed: boolean; job: string; parts: Record<string, number> }
 export interface SchemaTimes { schema: string; tables: number; seconds: number; avg: number; max: number; slowest: string; rows: number | null; failed: number; sampled: number; rows_per_second: number | null }
 export interface JobTimes { name: string; step: string; label: string; status: JobStatus; started: number | null; duration: number; timed: boolean;
-  items: number; item_total: number; item_avg: number | null; item_max: number | null; item_list?: { i: number; n: number; label: string; schema: string | null; seconds: number; rows: number | null; cols: number | null; sampled: boolean; failed: boolean }[] }
+  items: number; item_total: number; item_avg: number | null; item_max: number | null; item_list?: { i: number; n: number; label: string; schema: string | null; tag?: string | null; seconds: number; rows: number | null; cols: number | null; sampled: boolean; failed: boolean }[] }
 export interface System { host: string; cpus: number; cpu_pct: number; ram_used_gb: number; ram_total_gb: number }
 
 export interface TableRef { database: string; schema: string; table: string }

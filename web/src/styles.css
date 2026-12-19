@@ -196,3 +196,8 @@ td.ellip { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-sp
 .pickrow .muted { margin-left: auto; }
 .picktables { margin: 4px 0 6px 24px; display: flex; flex-direction: column; gap: 4px; }
 .picktables .scrollbox { max-height: 260px; padding: 4px 8px; }
+.tbar .stack { display: flex; height: 100%; }
+.tbar .stack i { flex: none; }
+.pk.head { background: var(--blue); } .pk.tail { background: var(--amber); } .pk.longest { background: var(--green); }
+.partkey { display: flex; gap: 14px; margin: 4px 0; }
+.partkey .pk { display: inline-block; width: 10px; height: 8px; border-radius: 2px; margin-right: 5px; }

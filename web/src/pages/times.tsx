@@ -55,18 +55,38 @@ function JobItems({ name }: { name: string }) {
   const [order, setOrder] = useState<"slow" | "seq">("slow");
   if (err) return <Panel title="Items"><div className="empty err">{err}</div></Panel>;
   if (!j) return <Panel title="Items"><div className="empty">Loading…</div></Panel>;
-  const list = [...(j.item_list || [])];
-  if (order === "slow") list.sort((a, b) => b.seconds - a.seconds);
+  // one row per table: its head (the profile line) and its tail / longest lines added up below it
+  type Row = { i: number; n: number; label: string; seconds: number; parts: Record<string, number>; rows: number | null; cols: number | null; sampled: boolean; failed: boolean; order: number };
+  const by = new Map<string, Row>();
+  (j.item_list || []).forEach((x, k) => {
+    const part = x.tag || "head";
+    const r = by.get(x.label) || { i: x.i, n: x.n, label: x.label, seconds: 0, parts: {}, rows: null, cols: null, sampled: false, failed: false, order: k };
+    r.seconds += x.seconds;
+    r.parts[part] = (r.parts[part] || 0) + x.seconds;
+    if (part === "head") Object.assign(r, { i: x.i, n: x.n, rows: x.rows, cols: x.cols });
+    r.sampled ||= x.sampled; r.failed ||= x.failed;
+    by.set(x.label, r);
+  });
+  const list = [...by.values()].sort((a, b) => order === "slow" ? b.seconds - a.seconds : a.order - b.order);
   const top = Math.max(1, ...list.map((x) => x.seconds));
+  const PARTS = ["head", "tail", "longest"];
+  const total = Object.fromEntries(PARTS.map((p) => [p, list.reduce((s, x) => s + (x.parts[p] || 0), 0)]));
+  const split = list.some((x) => Object.keys(x.parts).some((p) => p !== "head"));
   return (
     <Panel title={<>{j.label || j.step} · {d(j.duration)}</>} right={
       <span className="seg">{(["slow", "seq"] as const).map((o) => <button key={o} className={`btn small ${order === o ? "on" : ""}`} onClick={() => setOrder(o)}>{o === "slow" ? "slowest first" : "in order"}</button>)}</span>}>
-      <div className="muted small">{j.name} · {j.items} items · {j.items ? `${d(j.item_total)} in items, ${d(Math.max(0, j.duration - j.item_total))} around them` : "no item lines"}</div>
+      <div className="muted small">{j.name} · {split ? `${list.length} tables, ${j.items} lines` : `${j.items} items`} · {j.items ? `${d(j.item_total)} in items, ${d(Math.max(0, j.duration - j.item_total))} around them` : "no item lines"}</div>
+      {split && <div className="muted small partkey">{PARTS.map((p) => <span key={p}><i className={`pk ${p}`} />{p} {d(total[p])}</span>)}</div>}
       {!j.timed && <div className="empty">This job ran before times were kept: only its total is known.</div>}
       <div className="scrollbox"><table className="grid">
         <tbody>{list.map((x, k) => (
-          <tr key={k}><td className="num muted small">{x.i}/{x.n}</td><td className="ellip" title={x.label}>{x.label}</td>
-            <td style={{ width: "40%" }}><div className="tbar"><i style={{ width: `${(100 * x.seconds) / top}%` }} /></div></td>
+          <tr key={k}><td className="num muted small">{x.i}/{x.n}</td>
+            <td className="ellip" title={x.label}>{x.label}{x.failed && <span className="bad"> failed</span>}
+              <div className="muted small">{[split ? PARTS.map((p) => `${p} ${x.parts[p] == null ? "—" : d(x.parts[p])}`).join(" · ") : "",
+                x.rows != null ? `${num(x.rows)} rows` : "", x.cols != null ? `${x.cols} cols` : "", x.sampled ? "sample" : ""].filter(Boolean).join(" · ")}</div></td>
+            <td style={{ width: "40%" }}><div className="tbar"><div className="stack" style={{ width: `${(100 * x.seconds) / top}%` }}>
+              {split ? PARTS.map((p) => x.parts[p] ? <i key={p} className={`pk ${p}`} style={{ width: `${(100 * x.parts[p]) / Math.max(x.seconds, 0.001)}%` }} /> : null)
+                : <i style={{ width: "100%" }} />}</div></div></td>
             <td className="num">{d(x.seconds)}</td></tr>))}</tbody>
       </table></div>
     </Panel>
