@@ -93,6 +93,16 @@ class Source:
         from . import profile
         return profile.profile_all(self, work_dir, core.selector(scope), sample_rows, restart, say)
 
+    def read_from(self, db, schema, table, work_dir):
+        """the table in a FROM clause, for steps that read values (Rare values, Longest)"""
+        return self._table(db, schema, table)
+
+    def rare(self, work_dir, kind, scope=None, n=20, sample_rows=1_000_000, restart=False, only_review=False, say=print):
+        """the tail ("tail") or the longest values ("longest") of the scope's columns, read inside the database"""
+        import discover as core
+        from . import rare
+        return rare.read_all(self, work_dir, kind, core.selector(scope), n, sample_rows, restart, only_review, say)
+
     def overlap(self, child, parent, n, numeric):
         raise NotImplementedError
 
@@ -209,7 +219,13 @@ class SnowflakeSource(_SqlSource):
     kind = "snowflake"
 
     def __init__(self):
+        from . import dialect
         self._con = None
+        self.dialect = dialect.Snowflake()
+
+    def read_from(self, db, schema, table, work_dir):
+        import profiler                      # core: the as-of moment (Time Travel), as the profile read it
+        return profiler.table_sql(db, schema, table, work_dir)
 
     @property
     def cur(self):

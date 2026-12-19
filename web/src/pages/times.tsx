@@ -35,14 +35,14 @@ export function TimesPage({ name }: { name?: string }) {
       <BySchema step={step && step !== "profile" && t?.steps.find((x) => x.step === step)?.items ? step : "profile"} label={label} />
       <div className={name ? "split" : ""}>
         <Panel title={step ? `Jobs · ${label(step)}` : "Jobs"} right={<span className="muted">{jobs.length}</span>}>
-          <table className="grid">
+          <div className="scrollbox"><table className="grid">
             <thead><tr><th>started</th><th>step</th><th></th><th className="num">time</th><th className="num">items</th><th className="num">per item</th><th className="num">slowest</th></tr></thead>
             <tbody>{jobs.map((j) => (
               <tr key={j.name} className={`pickable ${name === j.name ? "pick" : ""}`} onClick={() => go(`#/times/${encodeURIComponent(j.name)}`)}>
                 <td className="muted small">{j.started ? ago(j.started) : ""}</td><td>{j.label || label(j.step)}</td><td><Status s={j.status} /></td>
                 <td className="num">{d(j.duration)}</td><td className="num">{j.timed ? j.items || "—" : <span className="muted" title="started before times were kept">n/a</span>}</td>
                 <td className="num">{j.item_avg == null ? "—" : `${j.item_avg.toFixed(1)} s`}</td><td className="num">{d(j.item_max)}</td></tr>))}</tbody>
-          </table>
+          </table></div>
         </Panel>
         {name && <JobItems name={name} />}
       </div>
@@ -63,12 +63,12 @@ function JobItems({ name }: { name: string }) {
       <span className="seg">{(["slow", "seq"] as const).map((o) => <button key={o} className={`btn small ${order === o ? "on" : ""}`} onClick={() => setOrder(o)}>{o === "slow" ? "slowest first" : "in order"}</button>)}</span>}>
       <div className="muted small">{j.name} · {j.items} items · {j.items ? `${d(j.item_total)} in items, ${d(Math.max(0, j.duration - j.item_total))} around them` : "no item lines"}</div>
       {!j.timed && <div className="empty">This job ran before times were kept: only its total is known.</div>}
-      <table className="grid">
+      <div className="scrollbox"><table className="grid">
         <tbody>{list.map((x, k) => (
           <tr key={k}><td className="num muted small">{x.i}/{x.n}</td><td className="ellip" title={x.label}>{x.label}</td>
             <td style={{ width: "40%" }}><div className="tbar"><i style={{ width: `${(100 * x.seconds) / top}%` }} /></div></td>
             <td className="num">{d(x.seconds)}</td></tr>))}</tbody>
-      </table>
+      </table></div>
     </Panel>
   );
 }
@@ -91,12 +91,12 @@ function BySchema({ step, label }: { step: string; label: (k: string) => string 
             <td className="ellip" title={x.slowest}>{x.slowest} <span className="muted">{d(x.max)}</span></td>
             <td className="num">{x.failed ? <span className="bad">{x.failed}</span> : "—"}</td><td className="num">{x.sampled || "—"}</td></tr>,
           open === x.schema && <tr key={x.schema + "/t"} className="sub"><td colSpan={9}>
-            <table className="grid small"><thead><tr><th>table</th><th className="num">cols</th><th className="num">rows</th><th /><th className="num">time</th></tr></thead>
+            <div className="scrollbox"><table className="grid small"><thead><tr><th>table</th><th className="num">cols</th><th className="num">rows</th><th /><th className="num">time</th></tr></thead>
               <tbody>{b.tables.filter((t) => t.schema === x.schema).map((t) => (
                 <tr key={t.label}><td className="ellip" title={t.label}>{t.table}{t.failed && <span className="bad"> failed</span>}{t.sampled && <span className="muted"> sample</span>}</td>
                   <td className="num">{num(t.cols)}</td><td className="num">{num(t.rows)}</td>
                   <td style={{ width: "35%" }}><div className="tbar"><i style={{ width: `${(100 * t.seconds) / top}%` }} /></div></td>
-                  <td className="num">{d(t.seconds)}</td></tr>))}</tbody></table>
+                  <td className="num">{d(t.seconds)}</td></tr>))}</tbody></table></div>
           </td></tr>])}</tbody>
       </table>
     </Panel>

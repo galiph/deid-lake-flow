@@ -180,6 +180,19 @@ BY_NAME = {d.name: d for d in (DuckDB, PostgreSQL, SQLServer, MySQL, Oracle, SQL
 BY_NAME.update({"mariadb": MySQL, "postgres": PostgreSQL})
 
 
+class Snowflake(Dialect):
+    """Snowflake: its profile is the original tool's; these pieces serve the Rare values and Longest steps"""
+    name = "snowflake"
+
+    def text(self, e):
+        return f"{e}::VARCHAR"
+
+    def sample(self, table, rows, n):
+        import profiler                      # core: the same SAMPLE the profile used (by block on very big tables)
+        clause = profiler.sample_clause(rows, n)
+        return table + clause, bool(clause)
+
+
 def of(name: str) -> Dialect:
     """the dialect of a SQLAlchemy dialect name (engine.dialect.name); ANSI defaults for one not known here"""
     return BY_NAME.get((name or "").lower(), Dialect)()

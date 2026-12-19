@@ -64,7 +64,7 @@ export interface UTable {
 export interface SurveyRow { database: string; schema: string | null; tables: number; views: number; rows: number | null; bytes: number | null; error: string | null }
 export interface Understand {
   survey: { made: string; kind: string; rows: SurveyRow[] } | null; scope: Record<string, string[]>;
-  source: { kind: string; where: string | null; ready: boolean }; catalog: number; profiled: number; made: string | null;
+  source: { kind: string; where: string | null; ready: boolean }; catalog: number; profiled: number; empty: number; made: string | null;
   stats: { pairs: number | null; tested: number | null; skipped: number | null; errors: number | null };
   relations: URelation[]; accept: number; roles: string[]; min_containment: number;
   graph: null | {

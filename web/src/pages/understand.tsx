@@ -54,7 +54,7 @@ export function UnderstandPage() {
       <div className="title">
         <h2>Understand</h2>
         <span className={`chip ${d.source.ready ? "" : "warnchip"}`} title={d.source.where || ""}>{d.source.kind}{d.source.ready ? "" : ": not set up"}</span>
-        <span className="muted">{num(d.catalog)} tables in the catalog, {num(d.profiled)} profiled
+        <span className="muted">{num(d.catalog)} tables in the catalog, {num(d.profiled)} profiled{d.empty ? `, ${num(d.empty)} empty` : ""}
           {d.made ? ` · relations of ${d.made}: ${num(d.stats.pairs)} candidate pairs, ${num(d.stats.tested)} value tests` : " · no relations yet"}
           {d.stats.skipped ? `, ${num(d.stats.skipped)} over the budget` : ""}{d.stats.errors ? `, ${d.stats.errors} failed` : ""}</span>
         <span className="grow" />
@@ -167,8 +167,10 @@ function TableNotes({ t, act }: { t: UTable; act: (b: Record<string, any>) => vo
 function Steps({ d, job, start }: { d: Understand; job: (s: string) => any; start: (s: string) => void }) {
   const steps = [
     { key: "discover", label: "Discover", done: d.catalog > 0, what: d.catalog ? `${num(d.catalog)} tables` : "names and types of the tables and columns" },
-    { key: "profile", label: "Profile", done: d.catalog > 0 && d.profiled >= d.catalog,
-      what: d.profiled ? `${num(d.profiled)} of ${num(d.catalog)} tables` : "counts made inside the database" },
+    { key: "profile", label: "Profile", done: d.catalog > 0 && d.profiled + (d.empty || 0) >= d.catalog,
+      what: d.profiled ? `${num(d.profiled)} of ${num(d.catalog)} tables` + (d.empty ? ` · ${num(d.empty)} empty (0 rows: nothing to profile)` : "")
+        + (d.catalog - d.profiled - (d.empty || 0) > 0 ? ` · ${num(d.catalog - d.profiled - (d.empty || 0))} left or failed` : "")
+        : "counts made inside the database" },
     { key: "relations", label: "Find relations", done: !!d.made, what: d.made ? `${num(d.stats.tested)} value tests · of ${d.made}` : "which column points to which" },
   ];
   const next = steps.find((s) => !s.done && !(s.key === "relations" && !d.profiled))?.key ?? (steps.every((s) => s.done) ? null : "profile");

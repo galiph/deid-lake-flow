@@ -19,6 +19,7 @@ def data(cfg: dict) -> dict:
                                            "best", "declared", "child_distinct", "parent_distinct", "error", "untested")}
                     | {"bound": "bound" in r, "said": said.get(r["id"])})
     return {"source": source.describe(cfg), "survey": store.survey(work), "scope": cfg.get("scope") or {}, "catalog": len(tables), "profiled": len({k[:3] for k in profiles}),
+            "empty": sum(1 for t in tables if t.get("rows") == 0 and (t["database"], t["schema"], t["table"]) not in {k[:3] for k in profiles}),
             "made": (rel or {}).get("made"), "stats": {k: (rel or {}).get(k) for k in ("pairs", "tested", "skipped", "errors")},
             "relations": rels, "graph": graph.build(work, u) if tables else None, "accept": graph.ACCEPT, "roles": list(ROLES),
             "min_containment": u["min_containment"]}

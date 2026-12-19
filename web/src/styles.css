@@ -183,3 +183,7 @@ td.ellip { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-sp
 .steps .step .btn { margin-top: 4px; }
 .chiplist { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .cols > * { min-width: 0; }
+/* a long list in a box of its own height: the page stays the same size, the box scrolls; the head row stays */
+.scrollbox { max-height: 420px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.scrollbox thead th { position: sticky; top: 0; background: var(--bg2); z-index: 1; }
+.sub .scrollbox { max-height: 320px; }
