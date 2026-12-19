@@ -1,5 +1,6 @@
 """The files of the understand steps, all under <work_dir>/understand/:
 
+    overlap_cache.json  the value tests made so far: two counts per column pair (no value), reused by the next run
     relations.json    what the Relations step found: every relation with its evidence (relations.py) and the graph
                       read from them (graph.py); written again by each run
     decisions.json    what a person said about it, kept across runs: relations confirmed / rejected / drawn by hand, the patient and
@@ -68,6 +69,15 @@ def relations(work_dir: str) -> dict | None:
 
 def save_relations(work_dir: str, data: dict) -> None:
     _write(os.path.join(folder(work_dir), "relations.json"), data)
+
+
+def overlap_cache(work_dir: str) -> dict:
+    """{key: {"tried": n, "hit": n}}: the value tests already made (two counts each), so a new run tests only new pairs"""
+    return _read(os.path.join(folder(work_dir), "overlap_cache.json"), {})
+
+
+def save_overlap_cache(work_dir: str, data: dict) -> None:
+    _write(os.path.join(folder(work_dir), "overlap_cache.json"), data)
 
 
 def survey(work_dir: str) -> dict | None:

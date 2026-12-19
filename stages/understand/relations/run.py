@@ -32,7 +32,8 @@ try:
         say("relations")(f"views not read: {str(e)[:200]}")
     say("relations")(f"{vj['views']} views in the databases, {vj['readable']} with a definition the role can read, "
                      f"{vj['parsed']} with joins between catalog tables: {len(vj['pairs'])} column pairs")
-    out = relations.find(src, cfg["work_dir"], u, declared=declared, view_pairs=vj["pairs"], say=say("relations"))
+    out = relations.find(src, cfg["work_dir"], u, declared=declared, view_pairs=vj["pairs"],
+                         again=bool(P.get("again")), say=say("relations"))
     out["views"] = {k: vj[k] for k in ("views", "readable", "parsed")} | {"pairs": len(vj["pairs"])}
 finally:
     src.close()

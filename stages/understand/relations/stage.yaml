@@ -3,7 +3,9 @@ icon: "⇄"
 order: 20
 fields:
   - {key: max_pairs, label: "value overlap tests at most (empty = config.yaml understand.max_pairs)", type: int, default: ""}
+  - {key: again, label: "test again the pairs an earlier run measured (the data changed)", type: bool, default: false}
 blurb: >
   Which column points to which: the foreign keys the database declares, the names, and the values themselves (the
   database compares two columns and returns two counts; no value leaves it). Needs the catalog and profiles (Scan, or
-  Discover + Profile). Writes work/understand/relations.json; the Understand page shows it.
+  Discover + Profile). Writes work/understand/relations.json; the Understand page shows it. The value tests are kept
+  (overlap_cache.json, two counts each): the next run asks only the new pairs, and the budget goes to those.

@@ -168,7 +168,20 @@ def from_views(view_pairs, columns, profiles) -> list[dict]:
     return out
 
 
-def find(source, work_dir: str, u: dict, declared=(), view_pairs=(), say=print) -> dict:
+def cache_key(p: dict, n: int) -> str:
+    return f"{rid(p['child'], p['parent'])}|{int(n)}|{'n' if p['numeric'] else 't'}"
+
+
+def _seed(work_dir: str, n: int) -> dict:
+    """a cache from the last relations.json, for the runs made before the cache existed: its tested relations"""
+    out = {}
+    for r in (store.relations(work_dir) or {}).get("relations", []):
+        if r.get("tried") and r.get("containment") is not None and not r.get("error"):
+            out[cache_key(dict(r, numeric=bool(r.get("numeric"))), n)] = {"tried": r["tried"], "hit": round(r["containment"] * r["tried"])}
+    return out
+
+
+def find(source, work_dir: str, u: dict, declared=(), view_pairs=(), again=False, say=print) -> dict:
     """the relations of the catalog in the work dir: {"relations": [...], "tested": n, "pairs": n, ...}"""
     tables, columns, profiles = store.catalog(work_dir)
     profiled = {k[:3] for k in profiles}
@@ -198,21 +211,42 @@ def find(source, work_dir: str, u: dict, declared=(), view_pairs=(), say=print) 
         if "bound" in p and rid(p["child"], p["parent"]) not in found:
             found[rid(p["child"], p["parent"])] = dict(p, containment=p["bound"], tried=None)
     pairs = [p for p in pairs if "bound" not in p]
-    todo = [p for p in pairs if rid(p["child"], p["parent"]) not in found][:u["max_pairs"]]
-    skipped = max(0, len(pairs) - len(found) - len(todo))
+    n = u["overlap_values"]
+    cache = {} if again else (store.overlap_cache(work_dir) or _seed(work_dir, n))
+    if again:
+        say("again: every pair is tested anew")
+    open_ = [p for p in pairs if rid(p["child"], p["parent"]) not in found]
+    known = [p for p in open_ if cache_key(p, n) in cache]
+    todo = [p for p in open_ if cache_key(p, n) not in cache][:u["max_pairs"]]
+    skipped = max(0, len(open_) - len(known) - len(todo))
+    if known:
+        say(f"{len(known)} pairs tested by an earlier run: not asked again")
+
+    def keep(p):
+        if (p.get("containment") or 0) >= u["min_containment"] or p["hint"] >= 2:
+            found[rid(p["child"], p["parent"])] = p
+
+    for p in known:
+        c = cache[cache_key(p, n)]
+        p.update(tried=c["tried"], containment=round(c["hit"] / c["tried"], 4) if c["tried"] else None)
+        keep(p)
     t0, errors = time.time(), 0
     for i, p in enumerate(todo, 1):
         if i == 1 or i % 25 == 0 or i == len(todo):
             print(f"{i}/{len(todo)} overlap", flush=True)
+            if i > 1:
+                store.save_overlap_cache(work_dir, cache)    # a stopped run keeps what it measured
         try:
-            tried, hit = source.overlap(p["child"], p["parent"], u["overlap_values"], p["numeric"])
+            tried, hit = source.overlap(p["child"], p["parent"], n, p["numeric"])
             p.update(tried=tried, containment=round(hit / tried, 4) if tried else None)
+            cache[cache_key(p, n)] = {"tried": int(tried), "hit": int(hit)}
         except Exception as e:
             errors += 1
             p.update(tried=None, containment=None, error=str(e)[:200])
-        if (p.get("containment") or 0) >= u["min_containment"] or p["hint"] >= 2:
-            found[rid(p["child"], p["parent"])] = p
-    for p in pairs[len(todo):]:
+        keep(p)
+    store.save_overlap_cache(work_dir, cache)
+    measured = {id(p) for p in known + todo}
+    for p in (p for p in open_ if id(p) not in measured):
         if p["hint"] >= 3 and rid(p["child"], p["parent"]) not in found:
             found[rid(p["child"], p["parent"])] = dict(p, containment=None, tried=None, untested=True)
     rels = []
@@ -234,7 +268,8 @@ def find(source, work_dir: str, u: dict, declared=(), view_pairs=(), say=print) 
     for r in rels:
         r["best"] = best[tuple(r["child"])][0] == r["id"] and r["confidence"] > 0
     rels.sort(key=lambda r: (-r["confidence"], r["id"]))
-    say(f"{len(pairs)} candidate pairs, {len(todo)} value tests in {time.time() - t0:.0f}s"
+    say(f"{len(pairs)} candidate pairs, {len(todo)} new value tests in {time.time() - t0:.0f}s, {len(known)} from earlier runs"
         + (f", {skipped} over the budget" if skipped else "") + (f", {errors} failed" if errors else "")
         + f"; {sum(r['best'] for r in rels)} relations")
-    return {"relations": rels, "pairs": len(pairs), "tested": len(todo), "skipped": skipped, "errors": errors}
+    return {"relations": rels, "pairs": len(pairs), "tested": len(todo) + len(known), "new_tests": len(todo), "skipped": skipped,
+            "errors": errors}
