@@ -22,10 +22,10 @@ export function Bar({ pct, text }: { pct: number; text?: string }) {
 }
 
 /** one job in a list: status, label, progress or result, duration, stop */
-export function JobLine({ j, open }: { j: Job; open?: boolean }) {
+export function JobLine({ j, open, onOpen }: { j: Job; open?: boolean; onOpen?: () => void }) {
   const { go, reloadJobs, toast } = useApp();
   return (
-    <div className={`jobline ${open ? "pick" : ""}`} onClick={() => go(`#/jobs/${encodeURIComponent(j.name)}`)}>
+    <div className={`jobline ${open ? "pick" : ""}`} onClick={() => onOpen ? onOpen() : go(`#/jobs/${encodeURIComponent(j.name)}`)}>
       <Status s={j.status} />
       <b>{j.label || j.step}</b>
       <span className="grow">{j.status === "running" && j.progress ? <Bar pct={j.progress.pct} text={j.progress.text} /> : <span className="muted">{j.error || j.result || ""}</span>}</span>

@@ -99,6 +99,9 @@ def build(cfg: dict, key: str, P: dict) -> tuple[dict, str]:
 def public() -> dict:
     """the stages and categories for the UI"""
     keep = ("label", "group", "icon", "blurb", "hidden", "spark", "snowflake", "fields")
-    return {"stages": {k: {x: s[x] for x in keep} for k, s in specs().items()},
+    sp = specs()
+    named = [k for k in (yaml.safe_load((ROOT / "groups.yaml").read_text()) or {}).get("flow") or [] if k in sp]
+    flow = [k for k in named + [k for k in sp if k not in named] if not sp[k]["hidden"]]
+    return {"stages": {k: {x: s[x] for x in keep} for k, s in sp.items()}, "flow": flow,
             "groups": [{"key": g["key"], "label": g["label"],
                         "stages": [k for k, s in specs().items() if s["group"] == g["key"] and not s["hidden"]]} for g in groups()]}

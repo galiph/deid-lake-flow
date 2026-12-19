@@ -13,7 +13,7 @@ export interface Config {
   path: string; home: string; work_dir: string; lake_dir: string; runs_dir: string; python: string; raw: string; scope: Record<string, string[]>; profile: { sample_rows: number; tail: boolean; longest: boolean };
   check: { name: string; value: string; exists: boolean | null }[];
   license: { path: string; present: boolean; keys: string[] }; connection: { path: string; names: string[] }; shift: { path: string; present: boolean }; source: { kind: string; where: string | null; ready: boolean };
-  stages: Record<string, StageSpec>; groups: { key: string; label: string; stages: string[] }[];
+  stages: Record<string, StageSpec>; groups: { key: string; label: string; stages: string[] }[]; flow?: string[];
 }
 export interface StepTimes { step: string; runs: number; done: number; total: number; avg: number | null; max: number | null; last: number | null; items: number; item_avg: number | null }
 export interface TimedTable { schema: string; table: string; label: string; seconds: number; rows: number | null; cols: number | null; sampled: boolean; failed: boolean; job: string; parts: Record<string, number> }

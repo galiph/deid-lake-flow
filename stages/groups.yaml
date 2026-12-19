@@ -9,3 +9,7 @@ groups:
     label: Review
   - key: lake
     label: Deid lake
+
+# The order the Run page lists the steps in, one under the other: the order to run them. A stage not named here comes
+# after these, in category order.
+flow: [survey, discover, profile, relations, classify, build_map, check, deid, verify, run_table]
