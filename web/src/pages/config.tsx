@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Panel } from "../components/ui";
-import { getTheme, setTheme, useApp, type Theme } from "../util";
+import { useApp } from "../util";
 
 const CONN = ["ACCOUNT", "USER", "PASSWORD", "ROLE", "WAREHOUSE", "AUTHENTICATOR", "PRIVATE_KEY_FILE"];
 const KINDS: { kind: string; label: string; note: string }[] = [
@@ -76,7 +76,6 @@ export function ConfigPage() {
           {test && test !== "running" && <div className={test.ok ? "oknote" : "weaknote"}>{test.ok ? "✓ " : "✗ "}{test.message}{test.seconds != null ? ` (${test.seconds}s)` : ""}</div>}
         </Panel>
         <ProfileSettings />
-        <Appearance />
         <Panel title="Paths">
           <table className="grid small"><tbody>
             {cfg.check.map((c) => <tr key={c.name}><td>{c.name}</td><td className="mono">{c.value}</td><td>{c.exists === false ? <span className="warn">missing</span> : c.exists ? "✓" : <span className="muted">made when needed</span>}</td></tr>)}
@@ -110,18 +109,6 @@ export function ConfigPage() {
 }
 
 /** dark or light, for this browser */
-function Appearance() {
-  const [t, setT] = useState<Theme>(getTheme());
-  const pick = (x: Theme) => { setTheme(x); setT(x); };
-  return (
-    <Panel title="Appearance">
-      <div className="seg">{(["dark", "light"] as Theme[]).map((x) =>
-        <button key={x} className={t === x ? "on" : ""} onClick={() => pick(x)}>{x === "dark" ? "☾ Dark" : "☀ Light"}</button>)}</div>
-      <p className="muted small">Kept in this browser; other browsers keep their own.</p>
-    </Panel>
-  );
-}
-
 /** Profile: how many rows a table is profiled on at most (config.yaml profile.sample_rows) */
 function ProfileSettings() {
   const { cfg, reloadCfg, toast } = useApp();
@@ -136,16 +123,18 @@ function ProfileSettings() {
     .catch((e) => toast(e.message, "err"));
   return (
     <Panel title="Profile" right={<span className="muted small">now {cur ? `${cur.toLocaleString()} rows` : "no sampling"}</span>}>
-      <div className="rowbtns">
-        <label className="small">sample rows <input value={v} onChange={(e) => setV(e.target.value)} style={{ width: 130 }} /></label>
-        {[100000, 1000000, 10000000, 0].map((x) => <button key={x} className="btn small" onClick={() => setV(String(x))}>{x ? x.toLocaleString() : "never"}</button>)}
-        <span className="grow" />
-        <button className="btn primary" disabled={!valid || n === cur} onClick={save}>Save</button>
+      <div className="rowbtns wrap">
+        <span className="small muted">sample rows</span>
+        <input value={v} onChange={(e) => setV(e.target.value)} style={{ width: 120 }} />
+        <button className="btn primary small" disabled={!valid || n === cur} onClick={save}>Save</button>
+      </div>
+      <div className="rowbtns wrap">
+        {[100000, 1000000, 10000000, 0].map((x) => <button key={x} className={`btn small ${String(x) === v ? "on" : ""}`} onClick={() => setV(String(x))}>{x ? x.toLocaleString() : "never"}</button>)}
       </div>
       <p className="muted small">A table with more rows is profiled on a sample of about this many rows inside the database; its counts are then
         estimates and the table is marked "sample". 0 = never sample: every row is counted (slower on big tables).
         {!valid && <span className="warn"> 0, or at least 1,000.</span>}</p>
-      <div className="rowbtns small">
+      <div className="ticks small">
         <span className="muted">reads:</span>
         <label><input type="checkbox" checked disabled /> head (most frequent values, always)</label>
         <label><input type="checkbox" checked={cfg?.profile?.tail !== false} onChange={(e) => tick("tail", e.currentTarget.checked)} /> tail (least frequent values)</label>

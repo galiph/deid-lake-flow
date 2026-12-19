@@ -9,7 +9,7 @@ import { TimesPage } from "./pages/times";
 import { ReviewPage } from "./pages/review";
 import { RunPage } from "./pages/run";
 import { TablesPage } from "./pages/tables";
-import { AppCtx, usePoll } from "./util";
+import { AppCtx, getTheme, setTheme, usePoll, type Theme } from "./util";
 
 function useHash() {
   const [h, setH] = useState(location.hash || "#/understand");
@@ -63,6 +63,7 @@ export function App() {
           </nav>
           <span className="grow" />
           {cfg && !cfg.source.ready && <a className="chip warnchip" href="#/config" title="choose the database and its connection">no database set</a>}
+          <ThemeButton />
           <UpdateButton />
           <span className="meterx">{sys ? `${sys.host} · CPU ${sys.cpu_pct.toFixed(0)}% · RAM ${sys.ram_used_gb}/${sys.ram_total_gb} GB` : ""}</span>
         </div>
@@ -71,4 +72,11 @@ export function App() {
       <div className="toasts">{toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.msg}</div>)}</div>
     </AppCtx.Provider>
   );
+}
+
+/** dark or light, kept in this browser */
+function ThemeButton() {
+  const [t, setT] = useState<Theme>(getTheme());
+  const next: Theme = t === "dark" ? "light" : "dark";
+  return <button className="btn small themebtn" title={`${next} theme (kept in this browser)`} onClick={() => { setTheme(next); setT(next); }}>{t === "dark" ? "☀" : "☾"}</button>;
 }

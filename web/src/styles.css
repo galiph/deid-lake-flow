@@ -187,3 +187,7 @@ td.ellip { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-sp
 .scrollbox { max-height: 420px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
 .scrollbox thead th { position: sticky; top: 0; background: var(--bg2); z-index: 1; }
 .sub .scrollbox { max-height: 320px; }
+.rowbtns.wrap { flex-wrap: wrap; align-items: center; }
+.ticks { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.ticks label { display: flex; gap: 6px; align-items: center; }
+.themebtn { min-width: 28px; padding: 2px 6px; }
