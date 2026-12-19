@@ -13,6 +13,22 @@ from . import jobs as J
 
 ITEM = re.compile(r"^\s*(?:\[(?P<tag>[A-Za-z_][\w ]*)\]\s*)?\[?(?P<i>\d+)/(?P<n>\d+)\]?:?\s+(?P<what>.*)$")
 ELAPSED = re.compile(r"\s+\d+(?:\.\d+)?s$")
+ROWS = re.compile(r"([\d,]+) rows")
+COLS = re.compile(r"(\d+) cols")
+
+
+def _facts(what: str) -> dict:
+    """what an item line says about its table: columns, rows, sampled, failed (the Profile and Discover lines)"""
+    rest = ELAPSED.sub("", what.strip()).partition(": ")[2]
+    r, c = ROWS.search(rest), COLS.search(rest)
+    return {"rows": int(r.group(1).replace(",", "")) if r else None, "cols": int(c.group(1)) if c else None,
+            "sampled": "(sample)" in rest, "failed": rest.startswith("failed")}
+
+
+def schema_of(label: str) -> str | None:
+    """DB.SCHEMA of an item named DB.SCHEMA.TABLE, else None"""
+    parts = label.split(".")
+    return ".".join(parts[:2]) if len(parts) >= 3 else None
 
 
 def _label(what: str) -> str:
@@ -52,8 +68,9 @@ def items(job: Path, timing: str = "after", end: float | None = None) -> list[di
             key = (m.group("tag"), m.group("n"))
             sec = t - last_of.get(key, ms[k - 1][0] if k > 0 else 0.0)
             last_of[key] = t
-        out.append({"i": int(m.group("i")), "n": int(m.group("n")), "label": _label(m.group("what")),
-                    "seconds": round(max(sec, 0.0), 2)})
+        label = _label(m.group("what"))
+        out.append({"i": int(m.group("i")), "n": int(m.group("n")), "label": label, "schema": schema_of(label),
+                    "seconds": round(max(sec, 0.0), 2), **_facts(m.group("what"))})
     return out
 
 
@@ -89,3 +106,30 @@ def overview(cfg: dict, limit: int = 1000) -> dict:
                       "item_avg": round(sum(j["item_total"] for j in done) / n_items, 2) if n_items else None})
     steps.sort(key=lambda s: -s["total"])
     return {"steps": steps, "jobs": jobs}
+
+
+def by_schema(cfg: dict, step: str = "profile", limit: int = 1000) -> dict:
+    """the tables a step has done, per DB.SCHEMA, each table once (its newest run): {schemas: [{schema, tables,
+    seconds, avg, max, rows, failed, sampled, slowest}], tables: [{schema, table, seconds, rows, cols, ...}]}"""
+    import stages as REG
+    timing = (REG.spec(step) or {}).get("timing", "after")
+    seen: dict[str, dict] = {}
+    for job in J.all_jobs(cfg, step)[:limit]:                    # newest first: the first time a table is seen wins
+        for it in items(job, timing):
+            if it["schema"] and it["label"] not in seen:
+                seen[it["label"]] = dict(it, table=it["label"].split(".", 2)[2], job=job.name)
+    groups: dict[str, list[dict]] = {}
+    for t in seen.values():
+        groups.setdefault(t["schema"], []).append(t)
+    schemas = []
+    for sch, ts in groups.items():
+        secs = [t["seconds"] for t in ts]
+        rows = [t["rows"] for t in ts if t["rows"] is not None]
+        slow = max(ts, key=lambda t: t["seconds"])
+        schemas.append({"schema": sch, "tables": len(ts), "seconds": round(sum(secs), 2), "avg": round(sum(secs) / len(secs), 2),
+                        "max": slow["seconds"], "slowest": slow["table"], "rows": sum(rows) if rows else None,
+                        "failed": sum(t["failed"] for t in ts), "sampled": sum(t["sampled"] for t in ts),
+                        "rows_per_second": round(sum(rows) / sum(secs)) if rows and sum(secs) else None})
+    schemas.sort(key=lambda x: -x["seconds"])
+    tables = sorted(seen.values(), key=lambda t: -t["seconds"])
+    return {"step": step, "schemas": schemas, "tables": tables}

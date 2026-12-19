@@ -16,8 +16,10 @@ export interface Config {
   stages: Record<string, StageSpec>; groups: { key: string; label: string; stages: string[] }[];
 }
 export interface StepTimes { step: string; runs: number; done: number; total: number; avg: number | null; max: number | null; last: number | null; items: number; item_avg: number | null }
+export interface TimedTable { schema: string; table: string; label: string; seconds: number; rows: number | null; cols: number | null; sampled: boolean; failed: boolean; job: string }
+export interface SchemaTimes { schema: string; tables: number; seconds: number; avg: number; max: number; slowest: string; rows: number | null; failed: number; sampled: number; rows_per_second: number | null }
 export interface JobTimes { name: string; step: string; label: string; status: JobStatus; started: number | null; duration: number; timed: boolean;
-  items: number; item_total: number; item_avg: number | null; item_max: number | null; item_list?: { i: number; n: number; label: string; seconds: number }[] }
+  items: number; item_total: number; item_avg: number | null; item_max: number | null; item_list?: { i: number; n: number; label: string; schema: string | null; seconds: number; rows: number | null; cols: number | null; sampled: boolean; failed: boolean }[] }
 export interface System { host: string; cpus: number; cpu_pct: number; ram_used_gb: number; ram_total_gb: number }
 
 export interface TableRef { database: string; schema: string; table: string }
@@ -98,6 +100,7 @@ export const api = {
   saveShift: (days: number, seconds: number, replace: boolean) => req<{ ok: boolean }>("PUT", "/api/config/shift", { days, seconds, replace }),
   jobs: () => req<Job[]>("GET", "/api/jobs"),
   times: () => req<{ steps: StepTimes[]; jobs: JobTimes[] }>("GET", "/api/times"),
+  schemaTimes: (step: string) => req<{ step: string; schemas: SchemaTimes[]; tables: TimedTable[] }>("GET", `/api/times/schemas?step=${encodeURIComponent(step)}`),
   jobTimes: (name: string) => req<JobTimes>("GET", `/api/times/${encodeURIComponent(name)}`),
   job: (name: string) => req<Job>("GET", `/api/jobs/${encodeURIComponent(name)}`),
   stop: (name: string) => req<Job>("POST", `/api/jobs/${encodeURIComponent(name)}/stop`),

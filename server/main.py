@@ -252,6 +252,13 @@ def times_overview(limit: int = Query(1000, le=5000)):
     return TM.overview(cfg(), limit)
 
 
+@app.get("/api/times/schemas")
+def times_by_schema(step: str = "profile"):
+    """the tables a step has done (Profile by default), per schema: how many, how long, how many rows"""
+    from deidlake import timings as TM
+    return TM.by_schema(cfg(), step)
+
+
 @app.get("/api/times/{name}")
 def times_of_job(name: str):
     from deidlake import timings as TM

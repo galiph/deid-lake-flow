@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { api, type JobTimes } from "../api";
 import { Panel, Status } from "../components/ui";
-import { ago, dur, usePoll, useApp } from "../util";
+import { ago, dur, num, usePoll, useApp } from "../util";
 
 const d = (s: number | null | undefined) => (s == null ? "—" : dur(s));
 
@@ -32,7 +32,8 @@ export function TimesPage({ name }: { name?: string }) {
           </table>}
         <div className="muted small">Items are the tables (Profile), databases (Discover) or parts (Run table) a job reports one by one. Click a step to list only its jobs.</div>
       </Panel>
-      <div className="split">
+      <BySchema step={step && step !== "profile" && t?.steps.find((x) => x.step === step)?.items ? step : "profile"} label={label} />
+      <div className={name ? "split" : ""}>
         <Panel title={step ? `Jobs · ${label(step)}` : "Jobs"} right={<span className="muted">{jobs.length}</span>}>
           <table className="grid">
             <thead><tr><th>started</th><th>step</th><th></th><th className="num">time</th><th className="num">items</th><th className="num">per item</th><th className="num">slowest</th></tr></thead>
@@ -67,6 +68,36 @@ function JobItems({ name }: { name: string }) {
           <tr key={k}><td className="num muted small">{x.i}/{x.n}</td><td className="ellip" title={x.label}>{x.label}</td>
             <td style={{ width: "40%" }}><div className="tbar"><i style={{ width: `${(100 * x.seconds) / top}%` }} /></div></td>
             <td className="num">{d(x.seconds)}</td></tr>))}</tbody>
+      </table>
+    </Panel>
+  );
+}
+
+/** what a step (Profile by default) has done, per schema: tables, time, rows; open a schema for its tables */
+function BySchema({ step, label }: { step: string; label: (k: string) => string }) {
+  const [b] = usePoll(() => api.schemaTimes(step), 10000, [step]);
+  const [open, setOpen] = useState<string | null>(null);
+  if (!b || !b.schemas.length) return null;
+  const top = Math.max(1, ...b.tables.map((x) => x.seconds));
+  const all = b.schemas.reduce((a, x) => a + x.seconds, 0);
+  return (
+    <Panel title={`${label(step)} by schema`} right={<span className="muted small">{num(b.tables.length)} tables · {d(all)} · each table counted once (its last run)</span>}>
+      <table className="grid">
+        <thead><tr><th>schema</th><th className="num">tables</th><th className="num">time</th><th className="num">per table</th><th className="num">rows</th><th className="num">rows / s</th><th>slowest table</th><th className="num">failed</th><th className="num">sampled</th></tr></thead>
+        <tbody>{b.schemas.map((x) => [
+          <tr key={x.schema} className={`pickable ${open === x.schema ? "pick" : ""}`} onClick={() => setOpen(open === x.schema ? null : x.schema)}>
+            <td><b>{open === x.schema ? "▾" : "▸"} {x.schema}</b></td><td className="num">{num(x.tables)}</td><td className="num">{d(x.seconds)}</td>
+            <td className="num">{x.avg.toFixed(1)} s</td><td className="num">{num(x.rows)}</td><td className="num">{num(x.rows_per_second)}</td>
+            <td className="ellip" title={x.slowest}>{x.slowest} <span className="muted">{d(x.max)}</span></td>
+            <td className="num">{x.failed ? <span className="bad">{x.failed}</span> : "—"}</td><td className="num">{x.sampled || "—"}</td></tr>,
+          open === x.schema && <tr key={x.schema + "/t"} className="sub"><td colSpan={9}>
+            <table className="grid small"><thead><tr><th>table</th><th className="num">cols</th><th className="num">rows</th><th /><th className="num">time</th></tr></thead>
+              <tbody>{b.tables.filter((t) => t.schema === x.schema).map((t) => (
+                <tr key={t.label}><td className="ellip" title={t.label}>{t.table}{t.failed && <span className="bad"> failed</span>}{t.sampled && <span className="muted"> sample</span>}</td>
+                  <td className="num">{num(t.cols)}</td><td className="num">{num(t.rows)}</td>
+                  <td style={{ width: "35%" }}><div className="tbar"><i style={{ width: `${(100 * t.seconds) / top}%` }} /></div></td>
+                  <td className="num">{d(t.seconds)}</td></tr>))}</tbody></table>
+          </td></tr>])}</tbody>
       </table>
     </Panel>
   );
