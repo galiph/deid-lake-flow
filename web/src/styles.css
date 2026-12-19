@@ -239,3 +239,5 @@ table.grid th.n { text-align: right; }
 .pbox .pbar { height: 4px; background: var(--bg3); border-radius: 2px; margin-top: 4px; }
 .pbox .pbar div { height: 4px; background: #3b82f6; border-radius: 2px; }
 .pstage { margin-top: 10px; }
+.pbox.todo { border-left-color: var(--amber); }
+.pbox .pwarn { color: var(--amber); font-size: 11px; line-height: 1.25; margin: 2px 0; white-space: normal; }

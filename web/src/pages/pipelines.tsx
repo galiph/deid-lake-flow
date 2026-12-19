@@ -14,7 +14,7 @@ const scopeText = (s: Record<string, string[]>) => {
 
 function state(st: PipeStep): string {
   if (!st.job) return "wait";
-  if (st.job.status === "done") return st.stale ? "stale" : "done";
+  if (st.job.status === "done") return st.stale ? "stale" : st.todo ? "todo" : "done";
   return st.job.status;    // running, failed, stopped
 }
 
@@ -25,8 +25,9 @@ function Box({ st, label, icon, on, pick }: { st: PipeStep; label: string; icon:
     <div className={`pbox ${s} ${on ? "on" : ""}`} onClick={pick}
       title={s === "stale" ? `${(st.newer || []).join(" and ")} ran again after this one: run it again` : j?.result || j?.error || ""}>
       <div className="pname">{icon} {label}</div>
-      <div className="pstate">{s === "wait" ? "not run" : s === "stale" ? `older than ${(st.newer || []).join(", ")}` : s}</div>
+      <div className="pstate">{s === "wait" ? "not run" : s === "stale" ? `older than ${(st.newer || []).join(", ")}` : s === "todo" ? "done, more to do" : s}</div>
       {j && j.status === "running" && j.progress && <div className="pbar"><div style={{ width: `${Math.max(2, 100 * j.progress.pct)}%` }} /></div>}
+      {s === "todo" && <div className="pwarn">⚠ {st.todo}</div>}
       {j && j.status !== "running" && <div className="pmeta">{dur(j.duration)}{j.result ? ` · ${j.result}` : ""}</div>}
     </div>
   );

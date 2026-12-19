@@ -354,10 +354,25 @@ def get_pipelines():
             j = last.get(k)
             newer = [n for n in needs.get(k, []) if j and j["status"] == "done" and last.get(n)
                      and last[n]["status"] == "done" and (last[n]["started"] or 0) > (j["started"] or 0)]
-            steps.append({"stage": k, "job": j, "stale": bool(newer), "newer": newer})
+            steps.append({"stage": k, "job": j, "stale": bool(newer), "newer": newer, "todo": _todo(k, j, p["work_dir"])})
         out.append({"name": p["name"], "scope": p["scope"], "made": p["made"], "steps": steps,
                     "running": sum(1 for s in steps if s["job"] and s["job"]["status"] == "running")})
     return {"pipelines": out, "current": c["_pipeline"]}
+
+
+def _todo(stage: str, job: dict | None, work_dir: str) -> str | None:
+    """a finished step that left work for another run: Find relations over its budget, a Profile with failed tables"""
+    if not job or job["status"] != "done":
+        return None
+    if stage == "relations":
+        rel = UN.store.relations(work_dir) or {}
+        n = rel.get("skipped") or 0
+        return f"{n:,} pairs wait: run again" if n else None
+    if stage == "profile":
+        import re
+        m = re.search(r"'failed':\s*(\d+)", job.get("result") or "")
+        return f"{int(m.group(1)):,} tables failed" if m and int(m.group(1)) else None
+    return None
 
 
 @app.post("/api/pipelines")

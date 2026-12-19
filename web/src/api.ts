@@ -130,6 +130,6 @@ export const api = {
   testSource: () => req<{ ok: boolean; kind: string; message: string; seconds?: number }>("POST", "/api/config/source/test"),
 };
 
-export interface PipeStep { stage: string; job: Job | null; stale: boolean; newer?: string[] }
+export interface PipeStep { stage: string; job: Job | null; stale: boolean; newer?: string[]; todo?: string | null }
 export interface Pipeline { name: string; scope: Record<string, string[]>; made: string | null; steps: PipeStep[]; running: number }
 export interface Pipelines { pipelines: Pipeline[]; current: string }
