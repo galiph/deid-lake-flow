@@ -1,6 +1,7 @@
 // Survey: what the role sees, before anything is known (not even the names of the databases): databases and
 // schemas with the number of tables, views, rows and bytes. Tick the schemas to work on and save them as the scope;
-// Discover and Profile (or Scan) then read only those.
+// Discover and Profile then read only those. Once a scope is saved the panel shows only the scope; "Change scope"
+// opens the survey again.
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { api, type SurveyRow, type Understand } from "../api";
 import { Panel } from "./ui";
@@ -17,6 +18,7 @@ export function Survey({ d, busy, start, toast, reload }: { d: Understand; busy:
   const [pick, setPick] = useState<Record<string, boolean>>({});
   const [openDb, setOpenDb] = useState<Record<string, boolean>>({});
   const [q, setQ] = useState("");
+  const [editing, setEditing] = useState(false);
   useEffect(() => { setPick(Object.fromEntries(Object.keys(saved).map((k) => [k, true]))); }, [saved]);
   const dbs = useMemo(() => {
     const m = new Map<string, SurveyRow[]>();
@@ -31,12 +33,27 @@ export function Survey({ d, busy, start, toast, reload }: { d: Understand; busy:
   const save = async () => {
     try {
       await api.setScope(Object.fromEntries(chosen.map((k) => [k, saved[k] || []])));
-      toast(chosen.length ? `scope: ${chosen.length} schemas` : "scope: everything the role sees", "ok"); reload();
+      toast(chosen.length ? `scope: ${chosen.length} schemas` : "scope: everything the role sees", "ok"); setEditing(false); reload();
     } catch (e: any) { toast(e.message, "err"); }
   };
+  const inScope = rows.filter((r) => !r.error && r.schema && key(r) in saved);
+  if (d.survey && Object.keys(saved).length && !editing) {
+    const missing = Object.keys(saved).filter((k) => !rows.some((r) => key(r) === k));
+    return (
+      <Panel title="1 · Scope" right={<>
+        <span className="muted small">survey of {d.survey.made}</span>
+        <button className="btn" onClick={() => setEditing(true)}>Change scope</button></>}>
+        <div className="survtop"><span><b>{Object.keys(saved).length} schemas</b> · {num(sum(inScope, (r) => r.tables) ?? 0)} tables · {num(sum(inScope, (r) => r.views) ?? 0)} views
+          · {num(sum(inScope, (r) => r.rows))} rows · {size(sum(inScope, (r) => r.bytes))}</span></div>
+        <div className="scopechips">{Object.keys(saved).sort().map((k) => <span key={k} className="chip gray">{k}{saved[k].length ? ` (${saved[k].length} tables)` : ""}</span>)}</div>
+        {missing.length > 0 && <div className="weak small">Not in the last survey: {missing.join(", ")}</div>}
+      </Panel>
+    );
+  }
   return (
     <Panel title="1 · What can we see?" right={<>
       {d.survey && <span className="muted small">survey of {d.survey.made}</span>}
+      {editing && <button className="btn" onClick={() => { setEditing(false); setPick(Object.fromEntries(Object.keys(saved).map((k) => [k, true]))); }}>Close</button>}
       <button className={`btn ${d.survey ? "" : "primary"}`} disabled={busy || !d.source.ready} onClick={start}>{busy ? "surveying…" : d.survey ? "Survey again" : "Survey"}</button></>}>
       {!d.survey ? <p className="muted">Start here. Survey lists the databases and schemas this connection can see, with how many tables, views
         and rows each holds: names and counts only, no table data. Then tick the schemas to look into.</p> : <>

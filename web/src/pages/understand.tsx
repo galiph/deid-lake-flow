@@ -59,16 +59,13 @@ export function UnderstandPage() {
         <span className="grow" />
         <button className="btn" disabled={!!job("discover") || !!job("profile") || !d.source.ready} onClick={() => start("discover")}>{job("discover") ? "discovering…" : "Discover"}</button>
         <button className="btn" disabled={!!job("profile") || !!job("discover") || !d.catalog} onClick={() => start("profile")}>{job("profile") ? "profiling…" : "Profile"}</button>
-        <button className="btn primary" disabled={!!job("relations") || !d.catalog} onClick={() => start("relations")}>{job("relations") ? "finding…" : "Find relations"}</button>
+        <button className={`btn ${d.catalog && d.profiled ? "primary" : ""}`} disabled={!!job("relations") || !!job("profile") || !d.profiled} title={d.profiled ? "" : "run Profile first: the relations need its counts"}
+          onClick={() => start("relations")}>{job("relations") ? "finding…" : "Find relations"}</button>
       </div>
       {["survey", "discover", "profile", "relations"].map((s) => job(s) && <JobLine key={s} j={job(s)!} />)}
       {!d.source.ready && <div className="weaknote">Choose the database and set its connection on the <a href="#/config">Config</a> page.</div>}
       <Survey d={d} busy={!!job("survey")} start={() => start("survey")} toast={toast} reload={reload} />
-      {d.survey && !d.catalog && <Panel title="2 · Read the chosen schemas">
-        <p className="muted">{Object.keys(d.scope || {}).length ? `${Object.keys(d.scope).length} schemas in the scope. ` : "No scope: everything the role sees (can be long). "}
-          Press <b>Discover</b> above (names and types of the tables and columns), then <b>Profile</b> (counts made inside the database; only
-          the numbers and the most frequent values come back). Then <b>Find relations</b>.</p>
-      </Panel>}
+      {d.survey && <Steps d={d} job={job} start={start} />}
 
       {g && <div className="cols">
         <div>
@@ -76,7 +73,7 @@ export function UnderstandPage() {
           <Panel title="From the patient" right={<span className="muted small">{g.edges} relations in use</span>}>
             {!g.roots.patient.current ? <div className="muted">No patient root yet: find relations, then choose one.</div> : <>
               <div className="tree">
-                <div className="lvl0"><b>{short(g.roots.patient.current.table)}</b> <Role r={byKey[g.roots.patient.current.table]?.role || "hub"} />
+                <div className="lvl0"><b>{short(g.roots.patient.current.table)}</b> {d.made ? <Role r={byKey[g.roots.patient.current.table]?.role || "hub"} /> : <span className="chip gray">not measured</span>}
                   <span className="muted small"> {num(byKey[g.roots.patient.current.table]?.rows)} rows · key {g.roots.patient.current.column}</span></div>
                 {g.tree.map((n) => (
                   <div key={n.table} style={{ paddingLeft: 18 * n.level }} className="node">
@@ -86,7 +83,7 @@ export function UnderstandPage() {
               </div>
               {g.unreached.length > 0 && <div className="small" style={{ marginTop: 8 }}>
                 <span className="muted">Not linked to the patient ({g.unreached.length}): </span>
-                {g.unreached.map((k) => <span key={k} className="nowrap">{short(k)} <Role r={byKey[k]?.role || "alone"} /> </span>)}
+                {g.unreached.map((k) => <span key={k} className="nowrap">{short(k)} {d.made ? <Role r={byKey[k]?.role || "alone"} /> : <span className="chip gray" title="Find relations has not run yet">not measured</span>} </span>)}
               </div>}
             </>}
           </Panel>
@@ -96,7 +93,7 @@ export function UnderstandPage() {
             <button key={f} className={filter === f ? "on" : ""} onClick={() => setFilter(f)}
               title={f === "check" ? "found but not sure: confirm or reject" : f === "misleading" ? "the names agree, the values do not" : ""}>
               {f === "check" ? "to check" : f === "misleading" ? "names mislead" : f} {counts[f]}</button>)}</div>}>
-            {!shown.length ? <div className="muted">None.</div> :
+            {!d.made ? <div className="muted">Find relations has not run yet.</div> : !shown.length ? <div className="muted">None.</div> :
               <table className="grid"><thead><tr><th>column</th><th /><th>points to</th><th>evidence</th><th>values found</th><th>confidence</th><th /></tr></thead>
                 <tbody>{shown.map((r) => <tr key={r.id} className={r.said === "rejected" ? "muted" : ""}>
                   <td><b>{col(r.child)}</b></td><td className="muted">→</td><td>{col(r.parent)}</td>
@@ -162,4 +159,25 @@ function TableNotes({ t, act }: { t: UTable; act: (b: Record<string, any>) => vo
     <button className="btn small" onClick={() => act({ action: "root", which: "patient", table: t.key, column: t.key_column })}>Use as patient root</button>{" "}
     <button className="btn small" onClick={() => act({ action: "root", which: "visit", table: t.key, column: t.key_column })}>Use as visit root</button>
   </div>;
+}
+
+/** where the reading of the scope stands: Discover, Profile, Find relations, each done / to do, the next one marked */
+function Steps({ d, job, start }: { d: Understand; job: (s: string) => any; start: (s: string) => void }) {
+  const steps = [
+    { key: "discover", label: "Discover", done: d.catalog > 0, what: d.catalog ? `${num(d.catalog)} tables` : "names and types of the tables and columns" },
+    { key: "profile", label: "Profile", done: d.catalog > 0 && d.profiled >= d.catalog,
+      what: d.profiled ? `${num(d.profiled)} of ${num(d.catalog)} tables` : "counts made inside the database" },
+    { key: "relations", label: "Find relations", done: !!d.made, what: d.made ? `${num(d.stats.tested)} value tests · of ${d.made}` : "which column points to which" },
+  ];
+  const next = steps.find((s) => !s.done && !(s.key === "relations" && !d.profiled))?.key ?? (steps.every((s) => s.done) ? null : "profile");
+  return (
+    <Panel title="2 · Read the scope" right={<span className="muted small">{next ? "next: " + steps.find((s) => s.key === next)!.label : "all three done"}</span>}>
+      <div className="steps">{steps.map((s, i) => <Fragment key={s.key}>
+        {i > 0 && <span className="muted">→</span>}
+        <div className={`step ${s.done ? "done" : ""} ${next === s.key ? "next" : ""}`}>
+          <b>{s.done ? "✓ " : ""}{s.label}</b><div className="muted small">{job(s.key) ? "running…" : s.what}</div>
+          {next === s.key && !job(s.key) && <button className="btn small primary" onClick={() => start(s.key)}>Run {s.label}</button>}
+        </div></Fragment>)}</div>
+    </Panel>
+  );
 }

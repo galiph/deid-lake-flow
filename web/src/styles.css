@@ -160,3 +160,8 @@ table.survey tr.survdb td { border-top: 1px solid var(--line); } table.survey tr
 table.survey td.survschema { padding-left: 22px; } table.survey tr.on td { background: #1a2433; }
 .tbar { height: 8px; background: var(--bg3); border-radius: 4px; overflow: hidden; } .tbar i { display: block; height: 100%; background: var(--blue); }
 td.ellip { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scopechips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.steps { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.steps .step { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; min-width: 180px; }
+.steps .step.done { border-color: #2f5a3a; } .steps .step.next { border-color: var(--blue); }
+.steps .step .btn { margin-top: 4px; }
