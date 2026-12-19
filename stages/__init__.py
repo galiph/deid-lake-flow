@@ -55,7 +55,7 @@ def specs() -> dict[str, dict]:
             raise ValueError(f"{where}: category {grp!r} is not in stages/groups.yaml")
         found[key] = {**d, "key": key, "group": grp, "label": str(d.get("label") or key), "icon": str(d.get("icon") or "•"),
                       "order": d.get("order", 100), "hidden": bool(d.get("hidden")), "spark": bool(d.get("spark")),
-                      "snowflake": bool(d.get("snowflake")), "blurb": str(d.get("blurb") or "").strip(),
+                      "snowflake": bool(d.get("snowflake")), "timing": str(d.get("timing") or "after"), "blurb": str(d.get("blurb") or "").strip(),
                       "fields": _fields(d.get("fields"), where),
                       "dir": f.parent, "module": "stages." + ".".join(f.parent.relative_to(ROOT).parts)}
     return dict(sorted(found.items(), key=lambda kv: (order[kv[1]["group"]], kv[1]["order"], kv[0])))

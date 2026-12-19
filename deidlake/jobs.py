@@ -1,7 +1,8 @@
 """Background jobs: each step runs as `python -m <its module> --job <dir>` (a stage's run.py, stages/) in its own
 process group, so it keeps running when the browser closes or the server restarts, and can be stopped from the UI.
 
-A job folder `runs/<time>_<step>/` holds job.json (step, params, config, pid), log.txt, and exit_code when it ends.
+A job folder `runs/<time>_<step>/` holds job.json (step, params, config, pid), log.txt, times.tsv (when each step line
+came: deidlake/stamp.py, read by deidlake/timings.py), and exit_code when it ends.
 """
 from __future__ import annotations
 
@@ -37,8 +38,10 @@ def start(cfg: dict, step: str, params: dict, label: str = "") -> Path:
     (job / "job.json").write_text(json.dumps(info, indent=1, default=str))
     q = shlex.quote
     import stages as REG
+    # the output goes through deidlake/stamp.py: log.txt as it is, and times.tsv (when each step line came)
     inner = (f"echo $$ > {q(str(job / 'pid'))}; {q(cfg['python'])} -u -m {REG.step_module(step)} --job {q(str(job))} "
-             f"> {q(str(job / 'log.txt'))} 2>&1; echo $? > {q(str(job / 'exit_code'))}")
+             f"2>&1 | {q(cfg['python'])} -u -m deidlake.stamp {q(str(job))}; "
+             f"echo ${{PIPESTATUS[0]}} > {q(str(job / 'exit_code'))}")
     # detached: a helper shell starts the job in its own session and exits at once, so the job is no child of this
     # server (stopping or restarting the server never takes a running job with it). setsid is not on every system: python's
     # start_new_session gives the same.

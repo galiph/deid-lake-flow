@@ -245,6 +245,23 @@ def get_job(name: str, lines: int = Query(400, le=5000)):
         bad(e, 404)
 
 
+@app.get("/api/times")
+def times_overview(limit: int = Query(1000, le=5000)):
+    """how long each step took, over all jobs; per job its items (tables, databases, parts) counted and timed"""
+    from deidlake import timings as TM
+    return TM.overview(cfg(), limit)
+
+
+@app.get("/api/times/{name}")
+def times_of_job(name: str):
+    from deidlake import timings as TM
+    c = cfg()
+    try:
+        return TM.job_times(c, JI.job_dir(c, name), with_items=True)
+    except FileNotFoundError as e:
+        bad(e, 404)
+
+
 @app.get("/api/jobs/{name}/log", response_class=PlainTextResponse)
 def get_log(name: str):
     c = cfg()

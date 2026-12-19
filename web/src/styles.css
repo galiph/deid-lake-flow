@@ -158,3 +158,5 @@ h3.sect { margin: 18px 0 8px; font-size: 14px; display: flex; gap: 10px; align-i
 table.survey td:nth-child(n+3), table.survey th:nth-child(n+3) { text-align: right; }
 table.survey tr.survdb td { border-top: 1px solid var(--line); } table.survey tr.survdb a { cursor: pointer; }
 table.survey td.survschema { padding-left: 22px; } table.survey tr.on td { background: #1a2433; }
+.tbar { height: 8px; background: var(--bg3); border-radius: 4px; overflow: hidden; } .tbar i { display: block; height: 100%; background: var(--blue); }
+td.ellip { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -137,7 +137,12 @@ def rid(child, parent) -> str:
 
 def find(source, work_dir: str, u: dict, declared=(), say=print) -> dict:
     """the relations of the catalog in the work dir: {"relations": [...], "tested": n, "pairs": n, ...}"""
-    _, columns, profiles = store.catalog(work_dir)
+    tables, columns, profiles = store.catalog(work_dir)
+    profiled = {k[:3] for k in profiles}
+    if not profiled:
+        raise SystemExit("failed: no profiles yet: run Profile first (the relations need its counts of distinct values)")
+    if len(profiled) < len(tables):
+        say(f"note: {len(profiled)} of {len(tables)} tables have a profile; the others take no part")
     pairs = candidates(columns, profiles, u)
     found = {}
     for child, parent in declared:

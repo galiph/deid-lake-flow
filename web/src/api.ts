@@ -15,6 +15,9 @@ export interface Config {
   license: { path: string; present: boolean; keys: string[] }; connection: { path: string; names: string[] }; shift: { path: string; present: boolean }; source: { kind: string; where: string | null; ready: boolean };
   stages: Record<string, StageSpec>; groups: { key: string; label: string; stages: string[] }[];
 }
+export interface StepTimes { step: string; runs: number; done: number; total: number; avg: number | null; max: number | null; last: number | null; items: number; item_avg: number | null }
+export interface JobTimes { name: string; step: string; label: string; status: JobStatus; started: number | null; duration: number; timed: boolean;
+  items: number; item_total: number; item_avg: number | null; item_max: number | null; item_list?: { i: number; n: number; label: string; seconds: number }[] }
 export interface System { host: string; cpus: number; cpu_pct: number; ram_used_gb: number; ram_total_gb: number }
 
 export interface TableRef { database: string; schema: string; table: string }
@@ -94,6 +97,8 @@ export const api = {
   saveConnection: (values: Record<string, string>) => req<{ names: string[] }>("PUT", "/api/config/connection", { values }),
   saveShift: (days: number, seconds: number, replace: boolean) => req<{ ok: boolean }>("PUT", "/api/config/shift", { days, seconds, replace }),
   jobs: () => req<Job[]>("GET", "/api/jobs"),
+  times: () => req<{ steps: StepTimes[]; jobs: JobTimes[] }>("GET", "/api/times"),
+  jobTimes: (name: string) => req<JobTimes>("GET", `/api/times/${encodeURIComponent(name)}`),
   job: (name: string) => req<Job>("GET", `/api/jobs/${encodeURIComponent(name)}`),
   stop: (name: string) => req<Job>("POST", `/api/jobs/${encodeURIComponent(name)}/stop`),
   start: (stage: string, params: Record<string, any>) => req<Job>("POST", `/api/stages/${stage}/start`, { params }),

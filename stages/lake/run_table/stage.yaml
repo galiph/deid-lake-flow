@@ -3,6 +3,7 @@ icon: "▶"
 order: 5
 spark: true
 snowflake: true
+timing: before      # its "i/5 ..." lines mark where a part starts (others: where a table ended)
 fields:
   - {key: table, label: "table (MY_DB.MY_SCHEMA.MY_TABLE)", type: table, default: "", required: true}
 blurb: >

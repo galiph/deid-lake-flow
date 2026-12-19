@@ -1,0 +1,73 @@
+// How long things took: per step over all jobs, per job, and per item inside a job (a table, a database, a part of a
+// run), from each job's times.tsv (deidlake/timings.py). Names stay on this machine; "Copy summary" copies step
+// numbers only, safe to send.
+import { useState } from "react";
+import { api, type JobTimes } from "../api";
+import { Panel, Status } from "../components/ui";
+import { ago, dur, usePoll, useApp } from "../util";
+
+const d = (s: number | null | undefined) => (s == null ? "—" : dur(s));
+
+export function TimesPage({ name }: { name?: string }) {
+  const { cfg, go, toast } = useApp();
+  const [t] = usePoll(api.times, 5000);
+  const [step, setStep] = useState("");
+  const label = (k: string) => cfg?.stages[k]?.label || k;
+  const jobs = (t?.jobs || []).filter((j) => !step || j.step === step);
+  const copy = () => {
+    const rows = (t?.steps || []).map((s) => [label(s.step), s.done, d(s.total), d(s.avg), d(s.max), s.items, s.item_avg == null ? "—" : `${s.item_avg.toFixed(1)} s`].join("\t"));
+    navigator.clipboard.writeText(["step\truns done\ttotal\tavg per run\tlongest\titems\tavg per item", ...rows].join("\n")).then(() => toast("copied: step numbers only, no names", "ok"));
+  };
+  return (
+    <div className="page">
+      <Panel title="Time per step" right={<button className="btn small" onClick={copy} title="step names and numbers only: no table names">Copy summary</button>}>
+        {!t ? <div className="empty">Loading…</div> : !t.steps.length ? <div className="empty">No job yet.</div> :
+          <table className="grid">
+            <thead><tr><th>step</th><th className="num">runs (done)</th><th className="num">total</th><th className="num">avg per run</th><th className="num">longest</th><th className="num">last</th><th className="num">items</th><th className="num">avg per item</th></tr></thead>
+            <tbody>{t.steps.map((s) => (
+              <tr key={s.step} className={`pickable ${step === s.step ? "pick" : ""}`} onClick={() => setStep(step === s.step ? "" : s.step)}>
+                <td><b>{label(s.step)}</b></td><td className="num">{s.runs} ({s.done})</td><td className="num">{d(s.total)}</td><td className="num">{d(s.avg)}</td>
+                <td className="num">{d(s.max)}</td><td className="num">{d(s.last)}</td><td className="num">{s.items || "—"}</td>
+                <td className="num">{s.item_avg == null ? "—" : `${s.item_avg.toFixed(1)} s`}</td></tr>))}</tbody>
+          </table>}
+        <div className="muted small">Items are the tables (Profile), databases (Discover) or parts (Run table) a job reports one by one. Click a step to list only its jobs.</div>
+      </Panel>
+      <div className="split">
+        <Panel title={step ? `Jobs · ${label(step)}` : "Jobs"} right={<span className="muted">{jobs.length}</span>}>
+          <table className="grid">
+            <thead><tr><th>started</th><th>step</th><th></th><th className="num">time</th><th className="num">items</th><th className="num">per item</th><th className="num">slowest</th></tr></thead>
+            <tbody>{jobs.map((j) => (
+              <tr key={j.name} className={`pickable ${name === j.name ? "pick" : ""}`} onClick={() => go(`#/times/${encodeURIComponent(j.name)}`)}>
+                <td className="muted small">{j.started ? ago(j.started) : ""}</td><td>{j.label || label(j.step)}</td><td><Status s={j.status} /></td>
+                <td className="num">{d(j.duration)}</td><td className="num">{j.timed ? j.items || "—" : <span className="muted" title="started before times were kept">n/a</span>}</td>
+                <td className="num">{j.item_avg == null ? "—" : `${j.item_avg.toFixed(1)} s`}</td><td className="num">{d(j.item_max)}</td></tr>))}</tbody>
+          </table>
+        </Panel>
+        {name && <JobItems name={name} />}
+      </div>
+    </div>
+  );
+}
+
+function JobItems({ name }: { name: string }) {
+  const [j, , err] = usePoll(() => api.jobTimes(name), 5000, [name]);
+  const [order, setOrder] = useState<"slow" | "seq">("slow");
+  if (err) return <Panel title="Items"><div className="empty err">{err}</div></Panel>;
+  if (!j) return <Panel title="Items"><div className="empty">Loading…</div></Panel>;
+  const list = [...(j.item_list || [])];
+  if (order === "slow") list.sort((a, b) => b.seconds - a.seconds);
+  const top = Math.max(1, ...list.map((x) => x.seconds));
+  return (
+    <Panel title={<>{j.label || j.step} · {d(j.duration)}</>} right={
+      <span className="seg">{(["slow", "seq"] as const).map((o) => <button key={o} className={`btn small ${order === o ? "on" : ""}`} onClick={() => setOrder(o)}>{o === "slow" ? "slowest first" : "in order"}</button>)}</span>}>
+      <div className="muted small">{j.name} · {j.items} items · {j.items ? `${d(j.item_total)} in items, ${d(Math.max(0, j.duration - j.item_total))} around them` : "no item lines"}</div>
+      {!j.timed && <div className="empty">This job ran before times were kept: only its total is known.</div>}
+      <table className="grid">
+        <tbody>{list.map((x, k) => (
+          <tr key={k}><td className="num muted small">{x.i}/{x.n}</td><td className="ellip" title={x.label}>{x.label}</td>
+            <td style={{ width: "40%" }}><div className="tbar"><i style={{ width: `${(100 * x.seconds) / top}%` }} /></div></td>
+            <td className="num">{d(x.seconds)}</td></tr>))}</tbody>
+      </table>
+    </Panel>
+  );
+}
