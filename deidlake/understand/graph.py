@@ -25,9 +25,33 @@ from . import relations as R
 from . import store
 
 ACCEPT = 0.6
-# before Classify ran: column name words that describe a person (NAME alone does not: a department has one too)
-PERSON_COLUMNS = {"FIRST", "LAST", "SURNAME", "GIVEN", "FIRSTNAME", "LASTNAME", "FULLNAME", "BIRTH", "DOB", "SEX", "GENDER",
-                  "SSN", "PHONE", "EMAIL", "ADDRESS", "STREET", "ZIP", "POSTAL"}
+# before Classify ran: column names that describe a person, read as whole words. NAME alone does not (a department has
+# one too), nor LAST or FIRST alone (LAST_AUDIT_DATE, FIRST_VISIT): they count next to NAME / NM only. A date column
+# counts only for a birth (a created or modified date is about the row, not the person).
+PERSON_WORDS = {"SURNAME": "last name", "FIRSTNAME": "first name", "LASTNAME": "last name", "FULLNAME": "name",
+                "GIVENNAME": "first name", "DOB": "birth date", "SSN": "ssn", "PHONE": "phone", "EMAIL": "email",
+                "ADDRESS": "address", "STREET": "address", "ZIP": "zip", "ZIPCODE": "zip", "POSTAL": "zip",
+                "SEX": "sex", "GENDER": "sex"}
+NAME_PARTS = {"FIRST": "first name", "GIVEN": "first name", "LAST": "last name", "FAMILY": "last name",
+              "MAIDEN": "last name", "MIDDLE": "middle name", "FULL": "name"}
+DATE_TYPES = ("DATE", "TIMESTAMP_NTZ", "TIMESTAMP_LTZ", "TIMESTAMP_TZ", "TIMESTAMP", "TIME")
+
+
+def person_word(column: str, data_type: str = "") -> str | None:
+    """what a column's name says it holds about a person, or None"""
+    ts = R.tokens(column)
+    if "BIRTH" in ts or "DOB" in ts:
+        return "birth date"
+    if (data_type or "").upper() in DATE_TYPES:
+        return None
+    for t in ts:
+        if t in PERSON_WORDS:
+            return PERSON_WORDS[t]
+    if {"NAME", "NM"} & set(ts):
+        for t in ts:
+            if t in NAME_PARTS:
+                return NAME_PARTS[t]
+    return None
 
 
 def accepted(rels: list[dict], dec: dict) -> list[dict]:
@@ -46,8 +70,8 @@ def _person(cols, profiles, proposals, words) -> tuple[int, list[str]]:
             hits.append(f"{c['column']} ({proposals[key]})")
         elif any(R._share(p, f"n_{d}") >= 0.8 for d in ("phone", "email", "ssn")):
             hits.append(f"{c['column']} (values)")
-        elif not proposals and set(R.tokens(c["column"])) & PERSON_COLUMNS:
-            hits.append(f"{c['column']} (name)")
+        elif not proposals and person_word(c["column"], c.get("data_type")):
+            hits.append(f"{c['column']} ({person_word(c['column'], c.get('data_type'))}?)")
     return len(hits), hits
 
 

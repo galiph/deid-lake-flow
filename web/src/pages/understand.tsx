@@ -70,6 +70,7 @@ export function UnderstandPage() {
 
       {g && <div className="cols">
         <div>
+          {d.made ? <>
           <Roots g={g} act={act} />
           <Panel title="From the patient" right={<span className="muted small">{g.edges} relations in use</span>}>
             {!g.roots.patient.current ? <div className="muted">No patient root yet: find relations, then choose one.</div> : <>
@@ -89,6 +90,11 @@ export function UnderstandPage() {
               </div>}
             </>}
           </Panel>
+          </> : <Panel title="Patient and visit">
+            <div className="muted">After Find relations: which table holds the person (the patient) and which one the visit, and
+              how the other tables hang from them. They are suggested from how the tables point to each other, so they wait for
+              the relations; from the names alone they would be guesses.</div>
+          </Panel>}
         </div>
         <div>
           <Panel title="Relations" right={<div className="seg">{(["accepted", "check", "misleading", "all"] as Filter[]).map((f) =>
@@ -112,23 +118,45 @@ export function UnderstandPage() {
         </div>
       </div>}
 
-      {g && <Panel title="Tables" right={<span className="muted small">role: what the relations say it is; set your own where it is wrong</span>}>
-        <table className="grid"><thead><tr><th>table</th><th>rows</th><th>cols</th><th>role</th><th>pointed to by</th><th>points to</th><th>reach</th><th>person columns</th><th>dates</th><th>description</th></tr></thead>
-          <tbody>{g.tables.map((t) => <Fragment key={t.key}>
-            <tr className={open === t.key ? "pick" : ""} onClick={() => setOpen(open === t.key ? null : t.key)}>
-              <td><span className="muted">{t.database}.{t.schema}.</span><b>{t.table}</b>{t.level !== null && <span className="muted small"> · level {t.level}</span>}</td>
-              <td className="n">{num(t.rows)}</td><td className="n">{t.columns}</td>
-              <td onClick={(e) => e.stopPropagation()}>
-                <select value={t.said.role || ""} onChange={(e) => act({ action: "table", table: t.key, role: e.target.value || null })} title={ROLE_TIP[t.role]}>
-                  <option value="">{t.role} (found)</option>{d.roles.map((r) => <option key={r} value={r}>{r}</option>)}</select></td>
-              <td className="n">{t.in}</td><td className="n">{t.out}</td><td className="n">{t.reach}</td>
-              <td className="small">{t.person.join(", ")}</td><td className="small">{t.dates.join(", ")}</td>
-              <td className="small muted">{t.said.description || ""}</td>
-            </tr>
-            {open === t.key && <tr className="sub"><td colSpan={10}><TableNotes t={t} act={act} /></td></tr>}
-          </Fragment>)}</tbody></table>
-      </Panel>}
+      {g && <TablesPanel g={g} d={d} open={open} setOpen={setOpen} act={act} />}
     </div>
+  );
+}
+
+/** the tables of the scope: one line each, the details on a click. The relation columns only once Find relations ran. */
+function TablesPanel({ g, d, open, setOpen, act }: { g: NonNullable<Understand["graph"]>; d: Understand; open: string | null;
+    setOpen: (k: string | null) => void; act: (b: Record<string, any>) => void }) {
+  const [q, setQ] = useState("");
+  const rel = !!d.made;
+  const schemas = [...new Set(g.tables.map((t) => `${t.database}.${t.schema}`))];
+  const one = schemas.length === 1;
+  const list = g.tables.filter((t) => !q || t.table.toUpperCase().includes(q.toUpperCase()));
+  const cols = rel ? 8 : 5;
+  return (
+    <Panel title={<>Tables{one && <span className="muted small"> · {schemas[0]}</span>}</>} right={
+      <input className="small" placeholder="find a table" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 180 }} />}>
+      <p className="muted small">Click a table for its person columns, dates and your notes.
+        {rel ? " Role: what the relations say the table is; set your own where it is wrong." : " Role and links show here once Find relations has run."}</p>
+      <div className="scrollbox" style={{ maxHeight: 560 }}><table className="grid">
+        <thead><tr><th>table</th><th className="n">rows</th><th className="n">cols</th>
+          <th className="n" title="columns whose name or values look like a person's (name, birth date, phone, ...)">person cols</th>
+          <th className="n" title="date and timestamp columns">dates</th>
+          {rel && <><th>role</th><th className="n" title="tables that point to this one">pointed to by</th><th className="n" title="tables this one points to">points to</th></>}</tr></thead>
+        <tbody>{list.map((t) => <Fragment key={t.key}>
+          <tr className={`pickable ${open === t.key ? "pick" : ""}`} onClick={() => setOpen(open === t.key ? null : t.key)}>
+            <td>{!one && <span className="muted">{t.database}.{t.schema}.</span>}<b>{t.table}</b>
+              {t.said.description && <div className="muted small ellip" title={t.said.description}>{t.said.description}</div>}</td>
+            <td className="n">{num(t.rows)}</td><td className="n">{t.columns}</td>
+            <td className="n" title={t.person.join("\n")}>{t.person.length ? <span className="chip">{t.person.length}</span> : <span className="muted">—</span>}</td>
+            <td className="n" title={t.dates.join("\n")}>{t.dates.length || <span className="muted">—</span>}</td>
+            {rel && <><td onClick={(e) => e.stopPropagation()}>
+              <select value={t.said.role || ""} onChange={(e) => act({ action: "table", table: t.key, role: e.target.value || null })} title={ROLE_TIP[t.role]}>
+                <option value="">{t.role} (found)</option>{d.roles.map((r) => <option key={r} value={r}>{r}</option>)}</select></td>
+              <td className="n">{t.in || <span className="muted">—</span>}</td><td className="n">{t.out || <span className="muted">—</span>}</td></>}
+          </tr>
+          {open === t.key && <tr className="sub"><td colSpan={cols}><TableNotes t={t} act={act} rel={rel} /></td></tr>}
+        </Fragment>)}</tbody></table></div>
+    </Panel>
   );
 }
 
@@ -150,11 +178,13 @@ function Roots({ g, act }: { g: NonNullable<Understand["graph"]>; act: (b: Recor
   </Panel>;
 }
 
-function TableNotes({ t, act }: { t: UTable; act: (b: Record<string, any>) => void }) {
+function TableNotes({ t, act, rel }: { t: UTable; act: (b: Record<string, any>) => void; rel: boolean }) {
   const [text, setText] = useState(t.said.description || "");
   return <div className="result">
-    <div className="small"><span className="muted">pointed to by:</span> {t.children.map(short).join(", ") || "–"} · <span className="muted">points to:</span> {t.parents.map(short).join(", ") || "–"}
-      {t.key_column && <> · <span className="muted">key most pointed at:</span> {t.key_column}</>}</div>
+    <div className="small"><span className="muted">person columns:</span> {t.person.join(", ") || "none seen"}</div>
+    <div className="small"><span className="muted">dates:</span> {t.dates.join(", ") || "none"}</div>
+    {rel && <div className="small"><span className="muted">pointed to by:</span> {t.children.map(short).join(", ") || "–"} · <span className="muted">points to:</span> {t.parents.map(short).join(", ") || "–"}
+      {t.key_column && <> · <span className="muted">key most pointed at:</span> {t.key_column}</>}</div>}
     <label className="field"><span>What this table is (your words; kept across runs)</span>
       <textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="one row per ..." /></label>
     <button className="btn small primary" onClick={() => act({ action: "table", table: t.key, description: text })}>Save</button>{" "}

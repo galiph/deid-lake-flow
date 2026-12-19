@@ -201,3 +201,4 @@ td.ellip { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-sp
 .pk.head { background: var(--blue); } .pk.tail { background: var(--amber); } .pk.longest { background: var(--green); }
 .partkey { display: flex; gap: 14px; margin: 4px 0; }
 .partkey .pk { display: inline-block; width: 10px; height: 8px; border-radius: 2px; margin-right: 5px; }
+table.grid th.n { text-align: right; }
