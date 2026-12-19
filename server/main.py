@@ -31,6 +31,7 @@ import stages as S  # noqa: E402
 from . import jobinfo as JI  # noqa: E402
 from . import reviewapi as RV  # noqa: E402
 from . import understandapi as UN  # noqa: E402
+from . import update as UP  # noqa: E402
 
 app = FastAPI(title="deid-lake-flow", docs_url="/api/docs", openapi_url="/api/openapi.json")
 CONFIG = os.environ.get("DEIDLAKE_CONFIG", str(C.DEFAULT_CONFIG))
@@ -109,6 +110,34 @@ def _source(c: dict) -> dict:
     return source.describe(c)
 
 
+@app.put("/api/config/source")
+def put_source(body: dict = Body(...)):
+    """{kind, path}: which database the app works on: snowflake (the Snowflake settings), sqlalchemy (a URL: PostgreSQL,
+    SQL Server, MySQL, Oracle, ...) or duckdb (a file, path); written into config.yaml"""
+    try:
+        C.set_source(cfg()["_path"], str(body.get("kind") or ""), str(body.get("path") or "").strip())
+    except ValueError as e:
+        bad(e)
+    return get_config()
+
+
+@app.post("/api/config/source/test")
+def test_source():
+    """connect to the chosen database and say what is there (counts and names of the server, never data)"""
+    from deidlake.understand import source
+    c = cfg()
+    t0 = time.time()
+    try:
+        s = source.open_source(c)
+        try:
+            msg = s.test()
+        finally:
+            s.close()
+    except Exception as e:                                       # noqa: BLE001
+        return {"ok": False, "kind": source.kind_of(c), "message": f"{type(e).__name__}: {e}"[:600]}
+    return {"ok": True, "kind": source.kind_of(c), "message": msg, "seconds": round(time.time() - t0, 1)}
+
+
 @app.put("/api/config/source_url")
 def put_source_url(body: dict = Body(...)):
     """{url}: the SQLAlchemy URL of the source (it holds a password): written to source.url_file, never shown again"""
@@ -165,6 +194,22 @@ def put_shift(body: dict = Body(...)):
     except (KeyError, TypeError, ValueError) as e:
         bad(ValueError(str(e)))
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- update
+@app.get("/api/update")
+def update_status(fetch: bool = False):
+    """the running commit; with fetch=1, the commits GitHub has that this folder does not"""
+    return UP.status(fetch=fetch)
+
+
+@app.post("/api/update")
+def update_now():
+    """git pull --ff-only, the pinned packages when they changed, then the server starts again (same port)"""
+    try:
+        return UP.update(J.running(cfg()))
+    except Exception as e:                                       # noqa: BLE001
+        bad(e, 409)
 
 
 # ---------------------------------------------------------------- jobs

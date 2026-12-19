@@ -35,7 +35,8 @@ if [ "${1:-}" = "--no-spark" ]; then
 else
   LIC="${LICENSE:-$("$PY" -c 'from deidlake import config as C; print(C.load()["license"])')}"
   if [ ! -f "$LIC" ]; then
-    echo "no licence at $LIC yet: start the app (./run.sh), upload it on the Config page, then run ./setup.sh again"
+    echo "skipped: no licence yet ($LIC). Not needed to explore the database; for the deid, upload it on the Config page"
+    echo "(Later: deid), then run ./setup.sh again"
   else
     k() { "$PY" -c "import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2]) or '')" "$LIC" "$1"; }
     S="$(k SECRET)"; PUB="$(k PUBLIC_VERSION)"; JSL="$(k JSL_VERSION)"

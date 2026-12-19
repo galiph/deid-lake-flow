@@ -101,6 +101,7 @@ class DuckDBSource(_SqlSource):
         import duckdb
         if not Path(path).exists():
             raise FileNotFoundError(f"no DuckDB file at {path}")
+        self.path = path
         self.con = duckdb.connect(path, read_only=True)
 
     def _rows(self, sql, params=None):
@@ -152,6 +153,10 @@ class DuckDBSource(_SqlSource):
         sample = f" USING SAMPLE {int(n)} ROWS" if (t.get("rows") or 0) > n else ""
         return self.con.execute(f"SELECT {cols} FROM {self._table(t['database'], t['schema'], t['table'])}{sample}").fetchdf()
 
+    def test(self):
+        n = self._rows("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema NOT IN ('information_schema', 'pg_catalog')")[0][0]
+        return f"DuckDB {self.path}: {n} tables"
+
     def close(self):
         self.con.close()
 
@@ -186,6 +191,11 @@ class SnowflakeSource(_SqlSource):
                 out.append(((r["fk_database_name"], r["fk_schema_name"], r["fk_table_name"], r["fk_column_name"]),
                             (r["pk_database_name"], r["pk_schema_name"], r["pk_table_name"], r["pk_column_name"])))
         return out
+
+    def test(self):
+        r = self._rows("SELECT CURRENT_VERSION(), CURRENT_ROLE(), CURRENT_WAREHOUSE(), "
+                       "(SELECT COUNT(*) FROM SNOWFLAKE.INFORMATION_SCHEMA.DATABASES)")[0]
+        return f"Snowflake {r[0]}: role {r[1]}, warehouse {r[2] or 'none'}, {r[3]} databases visible"
 
     def close(self):
         self.con.close()
@@ -260,6 +270,13 @@ class SqlAlchemySource(Source):
         with self.engine.connect() as con:
             tried, found = con.execute(q).one()
         return int(tried or 0), int(found or 0)
+
+    def test(self):
+        with self.engine.connect():
+            pass
+        schemas = [s for s in self.sa.inspect(self.engine).get_schema_names()
+                   if s.lower() not in ("information_schema", "pg_catalog", "sys")]
+        return f"{self.engine.dialect.name}, database {self.db}: {len(schemas)} schemas"
 
     def close(self):
         self.engine.dispose()

@@ -18,14 +18,14 @@ import sys
 from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parents[1]
-OK, BAD, INFO = "ok  ", "FAIL", "  - "
+OK, BAD, LATER, INFO = "ok  ", "FAIL", "later", "  - "
 failed = 0
 
 
 def line(state: str, what: str, fix: str = "") -> None:
     global failed
     failed += state == BAD
-    print(f"[{state}] {what}" + (f"\n         -> {fix}" if fix and state != OK else ""))
+    print(f"[{state:4}] {what}" + (f"\n         -> {fix}" if fix and state != OK else ""))
 
 
 def has(module: str) -> str | None:
@@ -56,15 +56,15 @@ def main() -> None:
 
     spark = {m: has(m) for m in ("pyspark", "sparknlp", "sparknlp_jsl")}
     for m, v in spark.items():
-        line(OK if v else BAD, f"{m} {v or 'missing'} (deid)", "Spark NLP for Healthcare is installed with its licence: "
-             "upload the licence on the Config page, then ./setup.sh again (or PY=<a Python that has it> ./run.sh)")
+        line(OK if v else LATER, f"{m} {v or 'missing'} (deid only)", "needed for deid only, not to explore: when you get "
+             "there, upload the licence on the Config page, then ./setup.sh again")
     java, jv = shutil.which("java"), ""
     if java:
         r = subprocess.run([java, "-version"], capture_output=True, text=True)
         out = (r.stderr or r.stdout or "").splitlines()
         java = java if r.returncode == 0 else None
         jv = out[0] if out and java else ""
-    line(OK if java else BAD, f"java {jv or 'missing'} (Spark)", "install Java 8, 11 or 17 (sudo apt install openjdk-11-jre-headless)")
+    line(OK if java else LATER, f"java {jv or 'missing'} (Spark, deid only)", "install Java 8, 11 or 17 (sudo apt install openjdk-11-jre-headless)")
 
     home = Path(os.environ.get("DEIDLAKE_HOME") or "~/deid-home").expanduser().resolve()
     inside = home == APP_DIR or APP_DIR in home.parents
@@ -96,8 +96,8 @@ def main() -> None:
         from deidlake import config as C
         cfg = C.load(cfg_path)
         print(f"\nconfig {cfg_path}:")
-        for k in ("license", "connection", "shift"):
-            print(f"{INFO}{k}: {'set' if Path(cfg[k]).exists() else 'not set yet (Config page)'}")
+        for k, when in (("connection", "Config page: Database"), ("license", "deid only, later"), ("shift", "deid only, later")):
+            print(f"{INFO}{k}: {'set' if Path(cfg[k]).exists() else f'not set yet ({when})'}")
         print(f"{INFO}source: {(cfg.get('source') or {}).get('kind') or 'snowflake'}; scope: {cfg.get('scope') or 'everything the role sees'}")
     else:
         print(f"\n{INFO}no config.yaml yet: the first start writes {cfg_path}")

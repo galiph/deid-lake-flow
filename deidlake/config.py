@@ -12,6 +12,7 @@ sets it from the config before any of them is imported.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
@@ -66,6 +67,52 @@ def load(path: str | Path = DEFAULT_CONFIG) -> dict:
             src[k] = _home_path(src[k], src[k])
     src.setdefault("url_file", _home_path(None, "secrets/source.url"))
     return cfg
+
+
+KINDS = ("snowflake", "sqlalchemy", "duckdb")
+
+
+def set_source(path: str | Path, kind: str, db_path: str = "") -> None:
+    """config.yaml's source: kind (and path for duckdb), changed in its text so the comments stay; the old file is kept
+    as config.yaml.bak"""
+    import re
+    import yaml
+    if kind not in KINDS:
+        raise ValueError(f"source kind {kind!r}: one of {', '.join(KINDS)}")
+    if "\n" in db_path or "#" in db_path:
+        raise ValueError("path: one line, no #")
+    p = Path(path)
+    text = p.read_text() if p.exists() else ""
+    lines = text.splitlines()
+    start = next((i for i, l in enumerate(lines) if re.match(r"^source:\s*(#.*)?$", l)), None)
+    if start is None:
+        lines += ["", "# the database to understand and deidentify", "source:"]
+        start = len(lines) - 1
+    end = start + 1
+    while end < len(lines) and (lines[end].startswith((" ", "\t")) or not lines[end].strip()):
+        end += 1
+    while end > start + 1 and not lines[end - 1].strip():
+        end -= 1
+    block = lines[start + 1:end]
+
+    def put(key, value):
+        for i, l in enumerate(block):
+            m = re.match(r"^(\s+)" + key + r":\s*(\"[^\"]*\"|'[^']*'|[^#\s]*)(\s*#.*)?$", l)
+            if m:
+                block[i] = f"{m.group(1)}{key}: {value}{m.group(3) or ''}"
+                return
+        block.insert(0 if key == "kind" else len(block), f"  {key}: {value}")
+
+    put("kind", kind)
+    if kind == "duckdb":
+        put("path", json.dumps(db_path))
+    new = "\n".join(lines[:start + 1] + block + lines[end:]) + "\n"
+    got = (yaml.safe_load(new) or {}).get("source") or {}
+    if got.get("kind") != kind or (kind == "duckdb" and got.get("path") != db_path):
+        raise ValueError("config.yaml: could not set source: edit it below")
+    if p.exists():
+        p.with_suffix(".yaml.bak").write_text(text)
+    p.write_text(new)
 
 
 def apply(cfg: dict) -> None:

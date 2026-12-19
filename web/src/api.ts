@@ -78,7 +78,13 @@ async function req<T>(method: string, url: string, body?: any): Promise<T> {
   return r.headers.get("content-type")?.includes("json") ? r.json() : (r.text() as any);
 }
 
+export interface Commit { commit: string; date: string; subject: string }
+export interface UpdateStatus { git: boolean; commit?: string; date?: string; subject?: string; branch?: string; dirty?: string[];
+  upstream?: string | null; behind?: Commit[]; ahead?: number; checked?: number | null; error?: string }
+
 export const api = {
+  updateStatus: (fetch = false) => req<UpdateStatus>("GET", `/api/update${fetch ? "?fetch=1" : ""}`),
+  updateNow: () => req<{ updated: boolean; message: string; from?: string; to?: string }>("POST", "/api/update"),
   system: () => req<System>("GET", "/api/system"),
   config: () => req<Config>("GET", "/api/config"),
   saveConfig: (text: string) => req<Config>("PUT", "/api/config/raw", { text }),
@@ -97,4 +103,6 @@ export const api = {
   understand: () => req<Understand>("GET", "/api/understand"),
   understandAct: (body: Record<string, any>) => req<{ message: string }>("POST", "/api/understand/action", body),
   saveSourceUrl: (url: string) => req<{ message: string }>("PUT", "/api/config/source_url", { url }),
+  setSource: (kind: string, path = "") => req<Config>("PUT", "/api/config/source", { kind, path }),
+  testSource: () => req<{ ok: boolean; kind: string; message: string; seconds?: number }>("POST", "/api/config/source/test"),
 };

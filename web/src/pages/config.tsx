@@ -6,19 +6,60 @@ import { Panel } from "../components/ui";
 import { useApp } from "../util";
 
 const CONN = ["ACCOUNT", "USER", "PASSWORD", "ROLE", "WAREHOUSE", "AUTHENTICATOR", "PRIVATE_KEY_FILE"];
+const KINDS: { kind: string; label: string; note: string }[] = [
+  { kind: "snowflake", label: "Snowflake", note: "Every step: Discover, Profile, Classify, Rare values, Deid, Verify." },
+  { kind: "sqlalchemy", label: "Other database (URL)", note: "PostgreSQL, SQL Server, MySQL, Oracle, … by a URL. Understand (Scan, relations), Classify and the review; deid and verify run on Snowflake only for now." },
+  { kind: "duckdb", label: "DuckDB file", note: "A local file, opened read only. Understand, Classify and the review; deid on Snowflake only for now." },
+];
+const URLS = ["postgresql+psycopg://user:password@host:5432/database", "mssql+pyodbc://user:password@host/database?driver=ODBC+Driver+18+for+SQL+Server",
+  "mysql+pymysql://user:password@host:3306/database", "oracle+oracledb://user:password@host:1521/?service_name=NAME"];
 
 export function ConfigPage() {
   const { cfg, reloadCfg, toast } = useApp();
   const [raw, setRaw] = useState("");
   const [conn, setConn] = useState<Record<string, string>>({});
   const [shift, setShift] = useState({ days: "", seconds: "", replace: false });
+  const [kind, setKind] = useState("");
+  const [dbPath, setDbPath] = useState("");
+  const [url, setUrl] = useState("");
+  const [test, setTest] = useState<{ ok: boolean; message: string; seconds?: number } | "running" | null>(null);
   useEffect(() => { if (cfg) setRaw(cfg.raw); }, [cfg?.raw]);
+  useEffect(() => { if (cfg) { setKind(cfg.source.kind); setDbPath(cfg.source.kind === "duckdb" ? cfg.source.where || "" : ""); } }, [cfg?.source.kind, cfg?.source.where]);
   if (!cfg) return <div className="page"><div className="empty">Loading…</div></div>;
   const ok = (p: Promise<any>, m: string) => p.then(() => { toast(m, "ok"); reloadCfg(); }).catch((e) => toast(e.message, "err"));
   return (
     <div className="page">
       <div className="rhead"><h2>Config</h2><span className="muted">{cfg.path}</span></div>
       <div className="cards">
+        <Panel title="Database" right={cfg.source.ready ? <span className="ok">✓ {cfg.source.kind}</span> : <span className="warn">{cfg.source.kind}: not set up</span>}>
+          <p className="small muted">The database to understand and deidentify. Choose one; its settings are written to secrets/ (mode 600) and never shown again.</p>
+          <div className="seg wrap">{KINDS.map((k) => <button key={k.kind} className={kind === k.kind ? "on" : ""} onClick={() => { setKind(k.kind); setTest(null); }}>{k.label}</button>)}</div>
+          <p className="small muted">{KINDS.find((k) => k.kind === kind)?.note}</p>
+          {kind === "snowflake" && <>
+            <p className="small muted">Saved in {cfg.connection.path}: {cfg.connection.names.join(", ") || "nothing yet"}. An empty field keeps what is saved.</p>
+            <div className="form">{CONN.map((k) => <label key={k} className="field"><span>{k}</span>
+              <input type={k === "PASSWORD" ? "password" : "text"} autoComplete="off" value={conn[k] || ""} onChange={(e) => setConn({ ...conn, [k]: e.target.value })} /></label>)}</div>
+          </>}
+          {kind === "sqlalchemy" && <>
+            <p className="small muted">One URL (it holds the password), saved in {cfg.source.kind === "sqlalchemy" ? cfg.source.where : "secrets/source.url"}{cfg.source.kind === "sqlalchemy" && cfg.source.ready ? ": one is saved; a new one replaces it" : ""}. The database's driver must be in the app's Python (e.g. <code>uv pip install --python .venv/bin/python psycopg[binary]</code>). For example:</p>
+            <ul className="small mono muted">{URLS.map((u) => <li key={u}>{u}</li>)}</ul>
+            <div className="form"><label className="field"><span>URL</span><input type="password" autoComplete="off" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="dialect+driver://user:password@host/database" /></label></div>
+          </>}
+          {kind === "duckdb" && <div className="form"><label className="field"><span>file on this machine</span><input className="mono" value={dbPath} onChange={(e) => setDbPath(e.target.value)} placeholder="/home/me/data/MY_DB.duckdb" /></label></div>}
+          <div className="rowbtns">
+            <button className="btn primary" onClick={async () => {
+              try {
+                if (kind === "snowflake" && Object.values(conn).some((v) => v.trim())) { await api.saveConnection(conn); setConn({}); }
+                await api.setSource(kind, kind === "duckdb" ? dbPath : "");
+                if (kind === "sqlalchemy" && url.trim()) { await api.saveSourceUrl(url.trim()); setUrl(""); }
+                toast(`database: ${kind} saved`, "ok"); setTest(null); reloadCfg();
+              } catch (e: any) { toast(e.message, "err"); }
+            }}>Save</button>
+            <button className="btn" disabled={test === "running" || kind !== cfg.source.kind} title={kind !== cfg.source.kind ? "save the choice first" : ""}
+              onClick={() => { setTest("running"); api.testSource().then(setTest).catch((e) => setTest({ ok: false, message: e.message })); }}>{test === "running" ? "connecting…" : "Test connection"}</button>
+          </div>
+          {test && test !== "running" && <div className={test.ok ? "oknote" : "weaknote"}>{test.ok ? "✓ " : "✗ "}{test.message}{test.seconds != null ? ` (${test.seconds}s)` : ""}</div>}
+        </Panel>
         <Panel title="Paths">
           <table className="grid small"><tbody>
             {cfg.check.map((c) => <tr key={c.name}><td>{c.name}</td><td className="mono">{c.value}</td><td>{c.exists === false ? <span className="warn">missing</span> : c.exists ? "✓" : <span className="muted">made when needed</span>}</td></tr>)}
@@ -26,18 +67,15 @@ export function ConfigPage() {
           </tbody></table>
           <p className="muted small">The app home ({cfg.home}) holds names, counts and values of the real data: keep it on this machine.</p>
         </Panel>
-        <Panel title="Spark NLP for Healthcare licence" right={cfg.license.present ? <span className="ok">✓ present</span> : <span className="warn">missing</span>}>
+      </div>
+      <h3 className="sect">Later: deid <span className="muted small">not needed to explore the database; set these when the decisions are made and the deid starts</span></h3>
+      <div className="cards">
+        <Panel title="Spark NLP for Healthcare licence" right={cfg.license.present ? <span className="ok">✓ present</span> : <span className="muted small">not yet</span>}>
           <p className="small muted">The licence JSON from John Snow Labs. Stored in {cfg.license.path} (mode 600); never shown again.
             {cfg.license.keys.length > 0 && <> Keys: {cfg.license.keys.join(", ")}.</>}</p>
           <input type="file" accept=".json,application/json" onChange={async (e) => { const f = e.target.files?.[0]; if (f) ok(api.saveLicense(await f.text()), "licence saved"); e.target.value = ""; }} />
         </Panel>
-        <Panel title="Snowflake connection" right={<span className="muted small">{cfg.connection.names.length ? `${cfg.connection.names.length} settings saved` : "none saved"}</span>}>
-          <p className="small muted">Written to {cfg.connection.path} (mode 600). Saved: {cfg.connection.names.join(", ") || "nothing"}. An empty field keeps what is saved.</p>
-          <div className="form">{CONN.map((k) => <label key={k} className="field"><span>{k}</span>
-            <input type={k === "PASSWORD" ? "password" : "text"} autoComplete="off" value={conn[k] || ""} onChange={(e) => setConn({ ...conn, [k]: e.target.value })} /></label>)}</div>
-          <button className="btn primary" onClick={() => ok(api.saveConnection(conn).then(() => setConn({})), "Snowflake settings saved")}>Save</button>
-        </Panel>
-        <Panel title="Date shift" right={cfg.shift.present ? <span className="ok">✓ saved</span> : <span className="warn">not saved</span>}>
+        <Panel title="Date shift" right={cfg.shift.present ? <span className="ok">✓ saved</span> : <span className="muted small">not yet</span>}>
           <p className="small muted">The shift of dates (days) and times (seconds) deid uses, saved once in {cfg.shift.path}; never shown. A different shift is refused unless "replace": tables made with two shifts do not match.</p>
           <div className="form">
             <label className="field"><span>days</span><input value={shift.days} onChange={(e) => setShift({ ...shift, days: e.target.value })} /></label>

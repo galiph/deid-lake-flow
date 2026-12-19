@@ -62,7 +62,7 @@ export function UnderstandPage() {
         <button className="btn primary" disabled={!!job("relations") || !d.catalog} onClick={() => start("relations")}>{job("relations") ? "finding…" : "Find relations"}</button>
       </div>
       {["scan", "relations"].map((s) => job(s) && <JobLine key={s} j={job(s)!} />)}
-      {!d.source.ready && <div className="weaknote">Set the source in config.yaml (<code>source:</code> kind, path or url_file) on the <a href="#/config">Config</a> page{cfg?.source?.kind === "sqlalchemy" ? ", and its URL there" : ""}.</div>}
+      {!d.source.ready && <div className="weaknote">Choose the database and set its connection on the <a href="#/config">Config</a> page.</div>}
       {!d.catalog && <div className="empty">No catalog yet: {snow ? "run Discover and Profile on the Run page" : "press Scan"}, then Find relations.</div>}
 
       {g && <div className="cols">
