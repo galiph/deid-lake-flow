@@ -69,7 +69,7 @@ def items(job: Path, timing: str = "after", end: float | None = None) -> list[di
             sec = t - last_of.get(key, ms[k - 1][0] if k > 0 else 0.0)
             last_of[key] = t
         label = _label(m.group("what"))
-        out.append({"i": int(m.group("i")), "n": int(m.group("n")), "label": label, "schema": schema_of(label),
+        out.append({"i": int(m.group("i")), "n": int(m.group("n")), "label": label, "schema": schema_of(label), "tag": m.group("tag"),
                     "seconds": round(max(sec, 0.0), 2), **_facts(m.group("what"))})
     return out
 
@@ -114,10 +114,22 @@ def by_schema(cfg: dict, step: str = "profile", limit: int = 1000) -> dict:
     import stages as REG
     timing = (REG.spec(step) or {}).get("timing", "after")
     seen: dict[str, dict] = {}
-    for job in J.all_jobs(cfg, step)[:limit]:                    # newest first: the first time a table is seen wins
-        for it in items(job, timing):
-            if it["schema"] and it["label"] not in seen:
-                seen[it["label"]] = dict(it, table=it["label"].split(".", 2)[2], job=job.name)
+    for job in J.all_jobs(cfg, step)[:limit]:                    # newest first: for each part (head, tail, longest) of
+        for it in items(job, timing):                            # a table, the first time it is seen wins
+            if not it["schema"]:
+                continue
+            part = it["tag"] or "head"
+            t = seen.setdefault(it["label"], {"label": it["label"], "schema": it["schema"], "table": it["label"].split(".", 2)[2],
+                                              "job": job.name, "parts": {}, "rows": None, "cols": None, "failed": False, "sampled": False})
+            if part in t["parts"]:
+                continue
+            t["parts"][part] = it["seconds"]
+            if part == "head":
+                t.update({k: it[k] for k in ("rows", "cols", "failed", "sampled") if k in it}, job=job.name)
+            else:
+                t["failed"] = t["failed"] or it.get("failed", False)
+    for t in seen.values():
+        t["seconds"] = round(sum(t["parts"].values()), 2)
     groups: dict[str, list[dict]] = {}
     for t in seen.values():
         groups.setdefault(t["schema"], []).append(t)

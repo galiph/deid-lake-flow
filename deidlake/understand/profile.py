@@ -7,7 +7,7 @@ way whatever the database:
 
 The profile is counted inside the database, as on Snowflake: one aggregate query per table (per 40 columns), one query
 per column for its most frequent values and one for its value shapes. Only counts and the most frequent values come
-back; no table is read on this machine. A table larger than sample_rows is sampled the way its database can. The SQL is
+back; no table is read on this machine. A table larger than sample_rows is sampled the way its database can (tail and longest: deidlake/understand/rare.py). The SQL is
 built from the pieces of dialect.py only; what a database cannot count (regular expressions, value shapes) stays empty.
 Import after deidlake.config.apply().
 """

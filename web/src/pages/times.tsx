@@ -91,11 +91,12 @@ function BySchema({ step, label }: { step: string; label: (k: string) => string 
             <td className="ellip" title={x.slowest}>{x.slowest} <span className="muted">{d(x.max)}</span></td>
             <td className="num">{x.failed ? <span className="bad">{x.failed}</span> : "—"}</td><td className="num">{x.sampled || "—"}</td></tr>,
           open === x.schema && <tr key={x.schema + "/t"} className="sub"><td colSpan={9}>
-            <div className="scrollbox"><table className="grid small"><thead><tr><th>table</th><th className="num">cols</th><th className="num">rows</th><th /><th className="num">time</th></tr></thead>
+            <div className="scrollbox"><table className="grid small"><thead><tr><th>table</th><th className="num">cols</th><th className="num">rows</th><th className="muted">head · tail · longest</th><th /><th className="num">time</th></tr></thead>
               <tbody>{b.tables.filter((t) => t.schema === x.schema).map((t) => (
                 <tr key={t.label}><td className="ellip" title={t.label}>{t.table}{t.failed && <span className="bad"> failed</span>}{t.sampled && <span className="muted"> sample</span>}</td>
                   <td className="num">{num(t.cols)}</td><td className="num">{num(t.rows)}</td>
-                  <td style={{ width: "35%" }}><div className="tbar"><i style={{ width: `${(100 * t.seconds) / top}%` }} /></div></td>
+                  <td className="muted small nowrap">{["head", "tail", "longest"].map((p) => t.parts?.[p] == null ? "—" : d(t.parts[p])).join(" · ")}</td>
+                  <td style={{ width: "30%" }}><div className="tbar"><i style={{ width: `${(100 * t.seconds) / top}%` }} /></div></td>
                   <td className="num">{d(t.seconds)}</td></tr>))}</tbody></table></div>
           </td></tr>])}</tbody>
       </table>

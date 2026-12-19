@@ -7,7 +7,7 @@ import { getTheme, setTheme, useApp, type Theme } from "../util";
 
 const CONN = ["ACCOUNT", "USER", "PASSWORD", "ROLE", "WAREHOUSE", "AUTHENTICATOR", "PRIVATE_KEY_FILE"];
 const KINDS: { kind: string; label: string; note: string }[] = [
-  { kind: "snowflake", label: "Snowflake", note: "Every step: Discover, Profile, Classify, Rare values, Deid, Verify." },
+  { kind: "snowflake", label: "Snowflake", note: "Every step: Discover, Profile, Classify, Deid, Verify." },
   { kind: "sqlalchemy", label: "Other database (URL)", note: "PostgreSQL, SQL Server, MySQL, Oracle, … by a URL. Understand (Scan, relations), Classify and the review; deid and verify run on Snowflake only for now." },
   { kind: "duckdb", label: "DuckDB file", note: "A local file, opened read only. Understand, Classify and the review; deid on Snowflake only for now." },
 ];
@@ -130,7 +130,9 @@ function ProfileSettings() {
   useEffect(() => setV(String(cur)), [cur]);
   const n = Number(v.replace(/[ ,._]/g, ""));
   const valid = Number.isInteger(n) && (n === 0 || n >= 1000);
-  const save = () => api.setProfile(n).then(() => { toast(n ? `Profile: tables over ${n.toLocaleString()} rows are sampled` : "Profile: every row counted", "ok"); reloadCfg(); })
+  const tick = (k: "tail" | "longest", on: boolean) => api.setProfile({ [k]: on }).then(() => { toast(`Profile: ${k} ${on ? "on" : "off"}`, "ok"); reloadCfg(); })
+    .catch((e) => toast(e.message, "err"));
+  const save = () => api.setProfile({ sample_rows: n }).then(() => { toast(n ? `Profile: tables over ${n.toLocaleString()} rows are sampled` : "Profile: every row counted", "ok"); reloadCfg(); })
     .catch((e) => toast(e.message, "err"));
   return (
     <Panel title="Profile" right={<span className="muted small">now {cur ? `${cur.toLocaleString()} rows` : "no sampling"}</span>}>
@@ -143,6 +145,14 @@ function ProfileSettings() {
       <p className="muted small">A table with more rows is profiled on a sample of about this many rows inside the database; its counts are then
         estimates and the table is marked "sample". 0 = never sample: every row is counted (slower on big tables).
         {!valid && <span className="warn"> 0, or at least 1,000.</span>}</p>
+      <div className="rowbtns small">
+        <span className="muted">reads:</span>
+        <label><input type="checkbox" checked disabled /> head (most frequent values, always)</label>
+        <label><input type="checkbox" checked={cfg?.profile?.tail !== false} onChange={(e) => tick("tail", e.currentTarget.checked)} /> tail (least frequent values)</label>
+        <label><input type="checkbox" checked={cfg?.profile?.longest !== false} onChange={(e) => tick("longest", e.currentTarget.checked)} /> longest (longest values of text columns)</label>
+      </div>
+      <p className="muted small">Rare and long values are where a name or a note hides in a code column. Turning them off makes Profile faster;
+        the review page then shows only the head.</p>
     </Panel>
   );
 }

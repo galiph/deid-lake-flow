@@ -8,8 +8,13 @@ from deidlake.understand import source  # noqa: E402  (after load_job)
 
 src = source.open_source(cfg)
 try:
-    src.profile(cfg["work_dir"], scope_of(cfg, P), sample_rows=C.sample_rows(cfg, P.get("sample_rows")),
-                restart=bool(P.get("restart")), say=print)
+    scope, rows, restart = scope_of(cfg, P), C.sample_rows(cfg, P.get("sample_rows")), bool(P.get("restart"))
+    src.profile(cfg["work_dir"], scope, sample_rows=rows, restart=restart, say=print)
+    for kind in ("tail", "longest"):                 # the head is in the profile; these two after it, as config.yaml says
+        if cfg["profile"][kind]:
+            src.rare(cfg["work_dir"], kind, scope, sample_rows=rows, restart=restart, say=print)
+        else:
+            print(f"{kind}: off (Config page)")
 finally:
     src.close()
 say("profile")("done")

@@ -61,7 +61,8 @@ def load(path: str | Path = DEFAULT_CONFIG) -> dict:
     cfg.setdefault("scope", {})
     cfg.setdefault("defaults", {})
     prof = cfg.get("profile") if isinstance(cfg.get("profile"), dict) else {}
-    cfg["profile"] = {**prof, "sample_rows": int(prof.get("sample_rows", 1_000_000) or 0)}
+    cfg["profile"] = {**prof, "sample_rows": int(prof.get("sample_rows", 1_000_000) or 0),
+                      "tail": prof.get("tail", True) is not False, "longest": prof.get("longest", True) is not False}
     src = cfg.setdefault("source", {}) or {}
     cfg["source"] = src
     for k in ("path", "url_file"):
@@ -154,27 +155,42 @@ def sample_rows(cfg: dict, asked=None) -> int:
     return NO_SAMPLE if n <= 0 else n
 
 
-def set_profile(path: str | Path, sample_rows: int) -> None:
-    """config.yaml's profile: block (sample_rows), the rest of the text kept; config.yaml.bak keeps the old one"""
+def set_profile(path: str | Path, values: dict) -> None:
+    """config.yaml's profile: block (sample_rows, tail, longest), the rest of the text kept; config.yaml.bak keeps the
+    old one. values: only the keys to change."""
     import re
-    n = int(sample_rows)
-    if n < 0 or (0 < n < 1000):
-        raise ValueError("sample rows: 0 (never sample) or at least 1000")
+    old = (yaml.safe_load(Path(path).read_text()) or {}).get("profile") if Path(path).exists() else None
+    old = old if isinstance(old, dict) else {}
+    new_vals = {"sample_rows": int(old.get("sample_rows", 1_000_000) or 0),
+                "tail": old.get("tail", True) is not False, "longest": old.get("longest", True) is not False}
+    for k, v in (values or {}).items():
+        if k == "sample_rows":
+            n = int(v)
+            if n < 0 or (0 < n < 1000):
+                raise ValueError("sample rows: 0 (never sample) or at least 1000")
+            new_vals[k] = n
+        elif k in ("tail", "longest"):
+            new_vals[k] = bool(v)
+        else:
+            raise ValueError(f"profile: no setting {k!r}")
     p = Path(path)
     text = p.read_text() if p.exists() else ""
     lines = text.splitlines()
+    block = ["profile:", f"  sample_rows: {new_vals['sample_rows']}",
+             f"  tail: {str(new_vals['tail']).lower()}", f"  longest: {str(new_vals['longest']).lower()}"]
     start = next((i for i, l in enumerate(lines) if re.match(r"^profile:", l)), None)
     if start is None:
-        lines += ["", "profile:", f"  sample_rows: {n}"]
+        lines += [""] + block
     else:
         end = start + 1
         while end < len(lines) and lines[end].startswith((" ", "\t")):
             end += 1
-        body = [l for l in lines[start + 1:end] if not re.match(r"^\s+sample_rows:", l)]
-        lines[start:end] = ["profile:", f"  sample_rows: {n}"] + body
+        body = [l for l in lines[start + 1:end] if not re.match(r"^\s+(sample_rows|tail|longest):", l)]
+        lines[start:end] = block + body
     new = "\n".join(lines) + "\n"
-    if int(((yaml.safe_load(new) or {}).get("profile") or {}).get("sample_rows", -1)) != n:
-        raise ValueError("config.yaml: could not set profile.sample_rows: edit it below")
+    got = (yaml.safe_load(new) or {}).get("profile") or {}
+    if {k: got.get(k) for k in new_vals} != new_vals:
+        raise ValueError("config.yaml: could not set profile: edit it below")
     if p.exists():
         p.with_suffix(".yaml.bak").write_text(text)
     p.write_text(new)

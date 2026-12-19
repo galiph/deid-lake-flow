@@ -20,7 +20,7 @@ Where this is not true yet (Snowflake only, from the original tool in `deidlake/
 | step | now | to do |
 |---|---|---|
 | Survey, Test connection, Discover, Profile, Find relations, Classify | every kind (tried: DuckDB, SQLite; Snowflake keeps the original tool's Discover and Profile) | try on a real PostgreSQL / SQL Server; Discover's row count is a COUNT(*) per table there (slow on very large tables) |
-| Rare values | Snowflake | `tails()` in the source layer |
+| Tail and longest values (inside Profile; Config page ticks) | every kind (tried: DuckDB, SQLite) | try on Snowflake |
 | Deid (unload), Verify | Snowflake | read the table through the source layer (U6) |
 
 

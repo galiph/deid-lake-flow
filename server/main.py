@@ -133,9 +133,9 @@ def put_scope(body: dict = Body(...)):
 
 @app.put("/api/config/profile")
 def put_profile(body: dict = Body(...)):
-    """{sample_rows: n}: Profile samples tables larger than n rows (0 = never), written into config.yaml"""
+    """{sample_rows: n, tail: bool, longest: bool} (any of them): the Profile settings, written into config.yaml"""
     try:
-        C.set_profile(cfg()["_path"], body.get("sample_rows"))
+        C.set_profile(cfg()["_path"], {k: body[k] for k in ("sample_rows", "tail", "longest") if k in body})
     except (ValueError, TypeError) as e:
         bad(e)
     return get_config()

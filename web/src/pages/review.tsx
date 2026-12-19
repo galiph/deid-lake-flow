@@ -306,7 +306,7 @@ function DetailView({ it, runProblem, d, tables, entities, table, schema, inView
       <div className="cols">
         <Values title="Head" note="most frequent values (null is not listed)" rows={d?.head} />
         <Values title="Tail" note={d && d.tail_tables[0] < d.tail_tables[1] ? `computed for ${d.tail_tables[0]} of ${d.tail_tables[1]} tables` : "least frequent values"} rows={d?.tail} marks={odd}
-          empty={!d?.tail_tables[1] ? "not computed: automatic column (Rare values with 'also the automatic columns')" : !d.tail_tables[0] ? "not computed yet: run Rare values" : "nothing more: every value is in the head"} />
+          empty={!d?.tail_tables[0] ? "not read: Profile reads it unless 'tail' is off on the Config page (run Profile again to add it)" : "nothing more: every value is in the head"} />
         {d && d.longest_tables[1] > 0 && <Values title="Longest" note="the longest values known" rows={d.longest} lengths
           marks={Object.fromEntries(d.longest.filter((r) => r[3]).map((r) => [r[0], r[3]]))} />}
       </div>

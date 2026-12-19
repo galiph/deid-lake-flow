@@ -2,8 +2,8 @@
 Rare values and longest values of the columns, counted inside the database, on every kind of source.
 
 The profile keeps the most frequent values of a column (the head). A name or a note hidden in a code column is rare,
-and often long: it shows up only in the least frequent values (the tail) or in the longest ones. These two steps read
-them, the same way on every database (the SQL pieces come from the source's dialect):
+and often long: it shows up only in the least frequent values (the tail) or in the longest ones. Profile reads them after
+the head, unless config.yaml profile.tail / profile.longest is false; the same way on every database (the SQL pieces come from the source's dialect):
 
   tail     the n least frequent values of a column: [[value, count], ...]
   longest  the n longest different values of a text column: [[value, count, length], ...]
@@ -91,7 +91,8 @@ def read_all(src, work_dir, kind, keep, n=N, sample_rows=1_000_000, restart=Fals
     d = src.dialect
     profiles = review._profiles(work_dir)
     if not profiles:
-        raise SystemExit("failed: no profiles yet: run Profile first")
+        say(f"{kind}: no profiles: nothing to read")
+        return {}
     only = None
     if only_review:
         try:
@@ -102,7 +103,7 @@ def read_all(src, work_dir, kind, keep, n=N, sample_rows=1_000_000, restart=Fals
     tables, _ = profile.read_catalog(work_dir)
     rows = {(t["database"], t["schema"], t["table"]): t["rows"] for t in tables}
     order = sorted(by_table, key=lambda k: (rows.get(k) is None, rows.get(k) or 0, k))
-    say(f"{sum(map(len, by_table.values())):,} columns in {len(order):,} tables; the {n} "
+    say(f"{kind}: {sum(map(len, by_table.values())):,} columns in {len(order):,} tables; the {n} "
         + ("least frequent values of each" if kind == "tail" else "longest values of each text column"))
     path_of, counts = KINDS[kind][1], {}
     for i, key in enumerate(order, 1):
@@ -136,6 +137,6 @@ def read_all(src, work_dir, kind, keep, n=N, sample_rows=1_000_000, restart=Fals
         except Exception as e:                                   # noqa: BLE001 one table must not stop the others
             note = f"failed: {str(e)[:200]}"
             counts["failed"] = counts.get("failed", 0) + 1
-        say(f"[{i}/{len(order)}] {db}.{schema}.{table}: {note}  {time.time() - start:.0f}s")
-    say(f"SUMMARY: {counts}")
+        say(f"[{kind}] [{i}/{len(order)}] {db}.{schema}.{table}: {note}  {time.time() - start:.0f}s")
+    say(f"{kind} done: {counts}")
     return counts

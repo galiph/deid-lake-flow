@@ -60,7 +60,7 @@ flowchart LR
       B1[Survey] --> B2[Choose schemas = scope] --> B3[Discover] --> B4[Profile: full] --> B5[Find relations + roots]
     end
     subgraph C[Decide]
-      C1[Classify] --> C2[Rare values] --> C3[Review] --> C4[Build map]
+      C1[Classify] --> C3[Review] --> C4[Build map]
     end
     subgraph D[Deid]
       D1[Licence + date shift + Spark] --> D2[Run per table: map, check, deid, compare, verify]
@@ -78,7 +78,7 @@ flowchart LR
 | 6 | Find relations | Understand | declared foreign keys, name hints, value overlap tested inside the database | `understand/relations.json` | yes |
 | 7 | Roots, roles, tree | Understand | (a person confirms the patient and visit tables, relations) | `understand/decisions.json` | yes |
 | 8 | Classify | Run | names, types, profiles, rules | `mapping/mapping_review.csv` | yes |
-| 9 | Rare values | Run | the least frequent values of the columns to review | `mapping/tails/` | **Snowflake only** |
+| 9 | (in Profile) | — | tail (least frequent) and longest values of the columns, after the head; ticks on the Config page | `tail/`, `longest/` | every database |
 | 10 | Review | Review | (a person decides every column: ok, none, id, masked, name, timestamp, phone, free_text, ...) | `mapping/decisions.csv` | yes |
 | 11 | Build map | Review | decisions | `mapping/deid_map.json` | yes |
 | 12 | Licence, date shift, Spark NLP | Config, `./setup.sh` | | `secrets/` | yes |
@@ -109,7 +109,7 @@ flowchart LR
 10. **"Deid done" means the Spark job and its checks passed for one table**; there is no release gate for the set.
 11. **The read moment is chosen late** (at deid time, after the profile was made on other data).
 12. **Exploration ends without a readable result** (no data dictionary), and **the steps are spread over pages**.
-13. **Rare values, Deid and Verify speak Snowflake only.**
+13. **Deid and Verify speak Snowflake only.** (Tail and longest values are now read by Profile on every database.)
 
 ## 4. The proposed flow
 
@@ -441,7 +441,7 @@ any model.
 | 13 | Flow page; data dictionary as templates; findings and open points | 8, 1.9, 6.7 | medium | none |
 | 14 | Model setting and detection; the small-mode classifier, measured | 5 | medium | small |
 | 15 | Table card | 6.5 | large | large |
-| 16 | Rare values, Deid, Verify through the source layer (any database end to end) | — | large | none |
+| 16 | Deid, Verify through the source layer (any database end to end; tail and longest done) | — | large | none |
 | later | date policy (7), free-text handling, utility queries, subgroup effects, l-diversity, sampled human checks with bounds | | | |
 
 ## 10. Open questions

@@ -78,7 +78,7 @@ and tables that really have no patient.
 
 **9. Run page → Review → Classify.** Done when the job says how many columns go to review.
 
-**10. Run page → Rare values** (optional; it gives the review the least frequent values).
+**10. (nothing to run)** Profile already read the least frequent and the longest values for the review (Config page → Profile turns them off).
 
 **11. Review page.** Go table by table until every table shows "all approved". Use the keys `o n i m a t h f` to
 decide, `p` to approve. Columns are never dropped: `m` (masked) keeps a column but hides its values.

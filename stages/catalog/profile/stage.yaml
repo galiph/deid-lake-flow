@@ -7,5 +7,7 @@ fields:
   - {key: sample_rows, label: "sample rows (empty = the Config page setting; 0 = never sample)", type: int, default: ""}
   - {key: restart, label: profile again tables that are done, type: bool, default: false}
 blurb: >
-  Column profiles counted inside the database: counts, lengths, value shapes, detector hits and the most frequent
-  values. Only aggregates come back; no table is downloaded. Resumes: tables with a profile are skipped unless "again".
+  Column profiles counted inside the database: counts, lengths, value shapes, detector hits and the head (most frequent
+  values); then the tail (least frequent values) and the longest values of the text columns, unless they are turned off
+  on the Config page. Only aggregates and these values come back; no table is downloaded. Resumes: a table with a
+  profile is skipped, a column with its tail or longest values too, unless "again".
