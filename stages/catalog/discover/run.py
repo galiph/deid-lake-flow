@@ -1,12 +1,13 @@
-"""Discover job: the catalog of the tables in scope (metadata only)."""
+"""Discover job: the catalog of the tables in scope (names and types only, no table data), through the source layer:
+the same step on every database (Snowflake: the original tool's INFORMATION_SCHEMA reads)."""
 from deidlake.common import load_job, say, scope_of
 
 job, P, cfg = load_job()
-import discover  # noqa: E402  (core: after load_job)
+from deidlake.understand import source  # noqa: E402  (after load_job)
 
 dbs = [d.strip() for d in (P.get("databases") or "").split(",") if d.strip()] or None
-sc = scope_of(cfg, P)
-if not dbs and isinstance(sc, dict) and sc and all("." in k for k in sc):
-    dbs = sorted({k.rpartition(".")[0] for k in sc})       # the scope names its databases: read only those
-tables, columns = discover.discover(databases=dbs, schemas=sc)
-say("discover")(f"{len(tables)} tables, {len(columns)} columns")
+src = source.open_source(cfg)
+try:
+    src.discover(cfg["work_dir"], scope_of(cfg, P), databases=dbs, say=say("discover"))
+finally:
+    src.close()

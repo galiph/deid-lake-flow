@@ -1,7 +1,8 @@
 """Understand: make sense of a database nobody has explained, before anything is decided about it.
 
     source.py      one way to read any database: Snowflake, a DuckDB file, or anything SQLAlchemy reaches
-    scan.py        catalog and profiles of a non-Snowflake source, in the same files the Snowflake steps write
+    dialect.py     the SQL pieces databases spell differently (sampling, TOP / LIMIT, regex, TRANSLATE)
+    profile.py     Discover and Profile written once for every database, counted inside it (Snowflake: core)
     relations.py   which column points to which: declared keys, names, and the values themselves (measured inside
                    the database: no value leaves it)
     graph.py       what the relations say about the tables: hubs, lookups, events, bridges, the patient and visit roots

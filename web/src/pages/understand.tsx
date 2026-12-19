@@ -1,5 +1,5 @@
 // The Understand page: a database nobody has explained, read from its catalog, profiles and relations
-// (Scan / Discover + Profile, then Relations). What the tables are (roles), how they hang together (relations with
+// (Survey, Discover + Profile, then Relations). What the tables are (roles), how they hang together (relations with
 // their evidence), and where the patient is (roots, the tree). A person confirms or rejects; everything else follows.
 import { Fragment, useState } from "react";
 import { api, type URelation, type URoot, type UTable, type Understand } from "../api";
@@ -39,7 +39,6 @@ export function UnderstandPage() {
   };
   if (!d) return <div className="page"><div className="empty">Loading…</div></div>;
   const job = (step: string) => (jobs || []).find((j) => j.step === step && j.status === "running");
-  const snow = d.source.kind === "snowflake";
   const g = d.graph;
   const accepted = (r: URelation) => r.said === "confirmed" || (r.said !== "rejected" && r.best && r.confidence >= d.accept);
   const misleading = (r: URelation) => r.evidence.includes("values differ");
@@ -58,17 +57,17 @@ export function UnderstandPage() {
           {d.made ? ` · relations of ${d.made}: ${num(d.stats.pairs)} candidate pairs, ${num(d.stats.tested)} value tests` : " · no relations yet"}
           {d.stats.skipped ? `, ${num(d.stats.skipped)} over the budget` : ""}{d.stats.errors ? `, ${d.stats.errors} failed` : ""}</span>
         <span className="grow" />
-        {snow ? <a className="btn" href="#/run/discover">Discover + Profile (Run page)</a>
-          : <button className="btn" disabled={!!job("scan") || !d.source.ready} onClick={() => start("scan")}>{job("scan") ? "scanning…" : "Scan"}</button>}
+        <button className="btn" disabled={!!job("discover") || !!job("profile") || !d.source.ready} onClick={() => start("discover")}>{job("discover") ? "discovering…" : "Discover"}</button>
+        <button className="btn" disabled={!!job("profile") || !!job("discover") || !d.catalog} onClick={() => start("profile")}>{job("profile") ? "profiling…" : "Profile"}</button>
         <button className="btn primary" disabled={!!job("relations") || !d.catalog} onClick={() => start("relations")}>{job("relations") ? "finding…" : "Find relations"}</button>
       </div>
-      {["survey", "scan", "relations"].map((s) => job(s) && <JobLine key={s} j={job(s)!} />)}
+      {["survey", "discover", "profile", "relations"].map((s) => job(s) && <JobLine key={s} j={job(s)!} />)}
       {!d.source.ready && <div className="weaknote">Choose the database and set its connection on the <a href="#/config">Config</a> page.</div>}
       <Survey d={d} busy={!!job("survey")} start={() => start("survey")} toast={toast} reload={reload} />
       {d.survey && !d.catalog && <Panel title="2 · Read the chosen schemas">
         <p className="muted">{Object.keys(d.scope || {}).length ? `${Object.keys(d.scope).length} schemas in the scope. ` : "No scope: everything the role sees (can be long). "}
-          {snow ? <>Run <b>Discover</b> (names and types of the tables and columns), then <b>Profile</b> (counts computed in Snowflake) on the <a href="#/run/discover">Run page</a>. </>
-            : <>Press <b>Scan</b> above. </>}Then come back and press Find relations.</p>
+          Press <b>Discover</b> above (names and types of the tables and columns), then <b>Profile</b> (counts made inside the database; only
+          the numbers and the most frequent values come back). Then <b>Find relations</b>.</p>
       </Panel>}
 
       {g && <div className="cols">

@@ -115,11 +115,12 @@ cfg_path.write_text(text)
 cfg = C.load(cfg_path)
 C.apply(cfg)
 
-import discover  # noqa: E402
-from deidlake.understand import scan, source  # noqa: E402
+from deidlake.understand import source  # noqa: E402
 
-src = source.open_source(cfg)
-n_tables, n_columns = scan.scan(src, cfg["work_dir"], discover.selector(C.scope(cfg)), say=lambda *a: None)
+src = source.open_source(cfg)                      # Discover and Profile, as on any database
+tables, columns = src.discover(cfg["work_dir"], C.scope(cfg), say=lambda *a: None)
+src.profile(cfg["work_dir"], C.scope(cfg), say=lambda *a: None)
 src.close()
+n_tables, n_columns = len(tables), len(columns)
 print(f"fake database {path} ({n_tables} tables, {n_columns} columns), its catalog and profiles in {work}; "
       "now run Classify and Relations (Run page)")

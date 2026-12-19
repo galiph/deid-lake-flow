@@ -1,4 +1,6 @@
-"""One way to read any database, for the understand steps.
+"""One way to read any database: every step asks its source, never the database itself, so that a step works the same
+on Snowflake, DuckDB, PostgreSQL, SQL Server, MySQL, Oracle, ... A database's own SQL lives in its class here (or in
+the pieces of dialect.py); Snowflake's Discover and Profile are the original tool's (deidlake/core).
 
 config.yaml `source`:
     kind: snowflake     the Snowflake settings of the Config page (secrets/connection.env); its catalog and profiles
@@ -8,9 +10,13 @@ config.yaml `source`:
                         the URL holds the password, so it lives in secrets/ and is never shown
 
 What a source gives:
+    survey()                 every database and schema it sees, with counts (the first step)
+    discover(work_dir, scope, databases)
+                             the catalog of the scope: work/catalog/*.parquet (names and types, no data)
+    profile(work_dir, scope, sample_rows, restart)
+                             a profile per table, counted inside the database: work/profile/...
     catalog(keep)            tables and columns in the format of the Discover step (database, schema, table, ...)
     declared_keys()          foreign keys the database declares: [(child (db, schema, table, column), parent (...))]
-    sample(t, columns, n)    up to n rows of a table, every value as text (for the profile of scan.py; stays here)
     overlap(child, parent, n, numeric)
                              (distinct child values tried, how many of them the parent column holds): the database
                              compares, only the two counts come back
@@ -53,7 +59,7 @@ def _q(name: str) -> str:
 
 class Source:
     kind = "?"
-    profiles_here = True    # scan.py writes catalog and profiles (False: the Snowflake steps do)
+    dialect = None          # dialect.Dialect: the SQL pieces of the profile
 
     def catalog(self, keep):
         raise NotImplementedError
@@ -61,8 +67,31 @@ class Source:
     def declared_keys(self):
         return []
 
-    def sample(self, t, columns, n):
+    def _rows(self, sql):
         raise NotImplementedError
+
+    def _table(self, db, schema, table):
+        raise NotImplementedError
+
+    def discover(self, work_dir, scope=None, databases=None, say=print):
+        """the catalog of the scope (databases: only these), written as the Discover step's files"""
+        import discover as core
+        from . import profile
+        keep = core.selector(scope)
+        if databases:
+            want = {d.upper() for d in databases}
+            keep0 = keep
+            keep = lambda s, t, db=None: (db or "").upper() in want and keep0(s, t, db)    # noqa: E731
+        tables, columns = self.catalog(keep)
+        profile.write_catalog(work_dir, tables, columns)
+        say(f"{len(tables)} tables, {len(columns)} columns")
+        return tables, columns
+
+    def profile(self, work_dir, scope=None, sample_rows=1_000_000, restart=False, say=print):
+        """a profile per table of the catalog in the scope, counted inside the database"""
+        import discover as core
+        from . import profile
+        return profile.profile_all(self, work_dir, core.selector(scope), sample_rows, restart, say)
 
     def overlap(self, child, parent, n, numeric):
         raise NotImplementedError
@@ -96,6 +125,11 @@ class _SqlSource(Source):
 
 class DuckDBSource(_SqlSource):
     kind = "duckdb"
+
+    @property
+    def dialect(self):
+        from . import dialect
+        return dialect.DuckDB()
 
     def __init__(self, path: str):
         import duckdb
@@ -148,11 +182,6 @@ class DuckDBSource(_SqlSource):
                 out.append(((db, schema, table, c), (db, schema, ptable, p)))
         return out
 
-    def sample(self, t, columns, n):
-        cols = ", ".join(f"CAST({_q(c)} AS VARCHAR) AS {_q(c)}" for c in columns)
-        sample = f" USING SAMPLE {int(n)} ROWS" if (t.get("rows") or 0) > n else ""
-        return self.con.execute(f"SELECT {cols} FROM {self._table(t['database'], t['schema'], t['table'])}{sample}").fetchdf()
-
     def survey(self, say=print):
         rows = self._rows("SELECT table_catalog, table_schema, table_type, COUNT(*) FROM information_schema.tables "
                           "WHERE table_schema NOT IN ('information_schema', 'pg_catalog') GROUP BY 1, 2, 3")
@@ -178,12 +207,31 @@ class SnowflakeSource(_SqlSource):
     """Snowflake through the core connection (Config page settings). Its catalog and profiles come from the Discover
     and Profile steps; here only the declared keys and the value overlap."""
     kind = "snowflake"
-    profiles_here = False
 
     def __init__(self):
-        import connection    # core: deidlake.config.apply() ran
-        self.con = connection.connect()
-        self.cur = self.con.cursor()
+        self._con = None
+
+    @property
+    def cur(self):
+        if self._con is None:
+            import connection    # core: deidlake.config.apply() ran
+            self._con = connection.connect()
+            self._cur = self._con.cursor()
+        return self._cur
+
+    def discover(self, work_dir, scope=None, databases=None, say=print):
+        """the original tool's Discover (INFORMATION_SCHEMA of each database; only the scope's databases)"""
+        import discover as core
+        if not databases and isinstance(scope, dict) and scope and all("." in k for k in scope):
+            databases = sorted({k.rpartition(".")[0] for k in scope})
+        tables, columns = core.discover(databases=databases, schemas=scope, work_dir=work_dir)
+        say(f"{len(tables)} tables, {len(columns)} columns")
+        return tables, columns
+
+    def profile(self, work_dir, scope=None, sample_rows=1_000_000, restart=False, say=print):
+        """the original tool's Profile (APPROX_TOP_K, SAMPLE, Time Travel as of)"""
+        import profiler
+        return profiler.profile(schemas=scope, work_dir=work_dir, sample_rows=sample_rows, restart=restart, say=say)
 
     def _rows(self, sql, params=None):
         return self.cur.execute(sql, params).fetchall()
@@ -238,7 +286,8 @@ class SnowflakeSource(_SqlSource):
         return f"Snowflake {r[0]}: role {r[1]}, warehouse {r[2] or 'none'}, {r[3]} databases visible"
 
     def close(self):
-        self.con.close()
+        if self._con is not None:
+            self._con.close()
 
 
 class SqlAlchemySource(Source):
@@ -250,7 +299,21 @@ class SqlAlchemySource(Source):
         self.sa = sa
         self.engine = sa.create_engine(url)
         self.db = (self.engine.url.database or "DB").rsplit("/", 1)[-1]
+        if self.engine.dialect.name == "sqlite":          # a file name: no dot in a database name (DB.SCHEMA keys)
+            self.db = Path(self.db).stem or "DB"
         self.meta = {}
+        from . import dialect
+        self.dialect = dialect.of(self.engine.dialect.name)
+
+    def _rows(self, sql, params=None):
+        # text(): a ":" would read as a bind parameter (detector patterns hold some): "\:" keeps it a colon
+        with self.engine.connect() as con:
+            return con.execute(self.sa.text(sql.replace(":", "\\:"))).fetchall()
+
+    def _table(self, db, schema, table):
+        d = self.dialect
+        plain = not schema or (self.engine.dialect.name == "sqlite" and schema == "main")
+        return ("" if plain else f"{d.q(schema)}.") + d.q(table)
 
     def _t(self, schema, table):
         key = (schema, table)
@@ -289,14 +352,6 @@ class SqlAlchemySource(Source):
                     for c, p in zip(fk["constrained_columns"], fk["referred_columns"]):
                         out.append(((self.db, schema, table, c), (self.db, fk.get("referred_schema") or schema, fk["referred_table"], p)))
         return out
-
-    def sample(self, t, columns, n):
-        import pandas as pd
-        sa = self.sa
-        tab = self._t(t["schema"], t["table"])
-        q = sa.select(*[sa.cast(tab.c[c], sa.String).label(c) for c in columns]).limit(int(n))
-        with self.engine.connect() as con:
-            return pd.DataFrame(con.execute(q).fetchall(), columns=columns)
 
     def overlap(self, child, parent, n, numeric):
         sa = self.sa

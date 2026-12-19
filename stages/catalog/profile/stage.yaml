@@ -1,12 +1,11 @@
 label: Profile
 icon: "▤"
 order: 20
-snowflake: true
 fields:
   - {key: scope, label: "tables (empty = config.yaml scope)", type: textarea, rows: 4, default: "",
      placeholder: "MY_DB.MY_SCHEMA: [MY_TABLE, MY_PREFIX_*]", help: "YAML: schema -> tables (* = wildcard, [] = every table)"}
   - {key: sample_rows, label: "sample rows (larger tables are sampled)", type: int, default: 1000000}
   - {key: restart, label: profile again tables that are done, type: bool, default: false}
 blurb: >
-  Column profiles computed inside Snowflake: counts, lengths, value shapes, detector hits and the most frequent values.
-  Only aggregates come back; no table is downloaded. Resumes: tables with a profile are skipped unless "again".
+  Column profiles counted inside the database: counts, lengths, value shapes, detector hits and the most frequent
+  values. Only aggregates come back; no table is downloaded. Resumes: tables with a profile are skipped unless "again".

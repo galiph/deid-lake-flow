@@ -61,9 +61,9 @@ no licence, no date shift, no Spark.
 database and schema the connection sees, with its tables, views, rows and size (names and counts only, no table data).
 Tick the schemas to look into, then **Use as scope** (written into `config.yaml`). Done when the scope is saved.
 
-**7. Run page → Catalog → Discover**, then **Profile**. Discover reads the names and types of the tables and columns of
-the scope only. Profile counts inside Snowflake; only aggregates come back. Done when both jobs are `done` (the Jobs page
-shows the log).
+**7. Understand page → Discover**, then **Profile**. Discover reads the names and types of the tables and columns of
+the scope only. Profile counts inside the database; only the numbers and the most frequent values come back. Done when
+both jobs are `done` (the Jobs page shows the log).
 
 **8. Understand page → Find relations.** Then:
 - **to check**: confirm ✓ or reject ✗ each one.

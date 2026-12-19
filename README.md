@@ -46,7 +46,7 @@ deidlake/
   config.py       config.yaml -> paths; hands them to the core modules
   jobs.py         background jobs: runs/<time>_<step>/ with job.json, log.txt, exit_code; own process group; stoppable
   tables.py       the Tables page and the run of one table (map -> check -> deid -> compare -> verify)
-  understand/     source.py (Snowflake / DuckDB / SQLAlchemy), scan.py, relations.py, graph.py, store.py
+  understand/     source.py (Snowflake / DuckDB / SQLAlchemy), dialect.py, profile.py, relations.py, graph.py, store.py
   core/           the deid logic (catalog, profiler, classify, review, map, deid, checks, lake): see below
 stages/           one folder per step: stage.yaml (label, settings form, text), run.py (the job), progress.py
 web/              React-style TypeScript on Preact (vite); web/dist, the built app, is in git: no Node needed to run

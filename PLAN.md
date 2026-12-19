@@ -5,6 +5,25 @@ What is in this repo now, and what of the original tool comes next. The original
 in `deidlake/core/` (synced with `tools/sync_core.py`) and replaces its pages with FastAPI + React, its background
 steps with jobs and stages.
 
+## Rule: every step works on any database
+
+A step never speaks a database's SQL itself: it asks the source layer (`deidlake/understand/source.py`), which has one
+class per kind (Snowflake, DuckDB, SQLAlchemy for PostgreSQL, SQL Server, MySQL, Oracle, ...). A new step adds its
+question to every class there (or to the base class, written with SQLAlchemy expressions), and is tried on at least two
+kinds (the DuckDB demo and one more) before it is done. Counting happens inside the database (only aggregates come
+back), whatever the kind. The SQL that differs between databases (sampling, TOP / LIMIT, regular expressions,
+TRANSLATE, quoting) is in `deidlake/understand/dialect.py`; what a database cannot count stays empty, never guessed.
+A database's own words (`SHOW`, `TRY_TO_DOUBLE`, `::VARCHAR`, `ILIKE`, `IFF`) live only in its class.
+
+Where this is not true yet (Snowflake only, from the original tool in `deidlake/core/`):
+
+| step | now | to do |
+|---|---|---|
+| Survey, Test connection, Discover, Profile, Find relations, Classify | every kind (tried: DuckDB, SQLite; Snowflake keeps the original tool's Discover and Profile) | try on a real PostgreSQL / SQL Server; Discover's row count is a COUNT(*) per table there (slow on very large tables) |
+| Rare values | Snowflake | `tails()` in the source layer |
+| Deid (unload), Verify | Snowflake | read the table through the source layer (U6) |
+
+
 ## Done
 
 - [x] App skeleton: FastAPI server (`/api` + `web/dist` on one port), `config.yaml` with the app home, `run.sh`,
@@ -24,6 +43,8 @@ steps with jobs and stages.
       Discover / Profile files, so Classify and Review work on any database); Relations (declared keys, name hints,
       value overlap measured inside the database); the graph (roles, reach, person columns, patient / visit roots, the
       tree from the patient); decisions kept in `work/understand/decisions.json`; the Understand page.
+- [x] **Any database**: Survey (what the connection sees), the scope chosen from it; Discover and Profile through the
+      source layer, counted inside every database (`dialect.py`, `profile.py`), Scan gone; tried on DuckDB and SQLite.
 
 ## Next: Understand
 
