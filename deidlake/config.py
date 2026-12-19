@@ -46,7 +46,60 @@ def _home_path(v, default: str) -> str:
     return str(p if p.is_absolute() else HOME / p)
 
 
-def load(path: str | Path = DEFAULT_CONFIG) -> dict:
+PIPES = HOME / "pipelines"
+PIPE_NAME = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$"
+
+
+def pipeline_dir(name: str) -> Path:
+    import re
+    if not re.match(PIPE_NAME, name or "") or name == "default":
+        raise ValueError(f"pipeline name {name!r}: letters, digits, - and _, at most 40, not 'default'")
+    return PIPES / name
+
+
+def pipelines(cfg: dict) -> list[dict]:
+    """[{name, scope, made, work_dir}]: "default" (config.yaml's scope, the home's work/) first, then pipelines/<name>/"""
+    out = [{"name": "default", "scope": cfg.get("_base_scope", cfg.get("scope")) or {}, "made": None,
+            "work_dir": cfg.get("_base_work", cfg["work_dir"])}]
+    if PIPES.exists():
+        for d in sorted(PIPES.iterdir()):
+            f = d / "pipeline.yaml"
+            if f.exists():
+                y = yaml.safe_load(f.read_text()) or {}
+                out.append({"name": d.name, "scope": y.get("scope") or {}, "made": y.get("made"), "work_dir": str(d / "work")})
+    return out
+
+
+def create_pipeline(cfg: dict, name: str, scope: dict | None = None) -> dict:
+    """a new pipeline: its own scope and work folder; the survey (the databases and schemas the role sees) is copied
+    from the default one, so its scope can be chosen at once"""
+    import time
+    d = pipeline_dir(name)
+    if d.exists():
+        raise ValueError(f"pipeline {name} exists already")
+    (d / "work" / "understand").mkdir(parents=True)
+    (d / "pipeline.yaml").write_text(yaml.safe_dump({"scope": scope or {}, "made": time.strftime("%Y-%m-%d %H:%M:%S")}))
+    survey = Path(cfg.get("_base_work", cfg["work_dir"])) / "understand" / "survey.json"
+    if survey.exists():
+        shutil.copy(survey, d / "work" / "understand" / "survey.json")
+    return next(p for p in pipelines(cfg) if p["name"] == name)
+
+
+def load(path: str | Path = DEFAULT_CONFIG, pipeline: str | None = None) -> dict:
+    """config.yaml; with a pipeline other than "default", its own work folder and scope (pipelines/<name>/)"""
+    cfg = _load(path)
+    cfg["_pipeline"] = "default"
+    cfg["_base_work"], cfg["_base_scope"] = cfg["work_dir"], cfg["scope"]
+    if pipeline and pipeline != "default":
+        d = pipeline_dir(pipeline)
+        if not (d / "pipeline.yaml").exists():
+            raise ValueError(f"no pipeline {pipeline!r}")
+        y = yaml.safe_load((d / "pipeline.yaml").read_text()) or {}
+        cfg.update(_pipeline=pipeline, work_dir=str(d / "work"), scope=y.get("scope") or {})
+    return cfg
+
+
+def _load(path: str | Path = DEFAULT_CONFIG) -> dict:
     path = Path(path)
     if not path.exists() and TEMPLATE.exists() and path == DEFAULT_CONFIG:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -73,6 +126,13 @@ def load(path: str | Path = DEFAULT_CONFIG) -> dict:
 
 
 KINDS = ("snowflake", "sqlalchemy", "duckdb")
+
+
+def set_pipeline_scope(name: str, scope: dict) -> None:
+    f = pipeline_dir(name) / "pipeline.yaml"
+    y = yaml.safe_load(f.read_text()) or {}
+    y["scope"] = {k: sorted(v or []) for k, v in (scope or {}).items()}
+    f.write_text(yaml.safe_dump(y))
 
 
 def set_source(path: str | Path, kind: str, db_path: str = "") -> None:

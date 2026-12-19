@@ -18,7 +18,7 @@ def load_job():
     ap.add_argument("--job", required=True)
     job = Path(ap.parse_args().job)
     info = json.loads((job / "job.json").read_text())
-    cfg = C.load(info["config"])
+    cfg = C.load(info["config"], info.get("pipeline"))
     C.apply(cfg)
     os.environ["DEIDLAKE_JOB_DIR"] = str(job.resolve())
     return job, info["params"], cfg

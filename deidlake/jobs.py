@@ -34,7 +34,8 @@ def start(cfg: dict, step: str, params: dict, label: str = "") -> Path:
             continue
     else:
         raise RuntimeError(f"too many {step} jobs started in one second")
-    info = {"step": step, "label": label, "params": params, "config": cfg["_path"], "started": time.time()}
+    info = {"step": step, "label": label, "params": params, "config": cfg["_path"], "started": time.time(),
+            "pipeline": cfg.get("_pipeline") or "default"}
     (job / "job.json").write_text(json.dumps(info, indent=1, default=str))
     q = shlex.quote
     import stages as REG
@@ -143,5 +144,10 @@ def all_jobs(cfg: dict, step: str | None = None) -> list[Path]:
     return sorted(jobs, reverse=True)
 
 
-def running(cfg: dict, step: str | None = None) -> list[Path]:
-    return [j for j in all_jobs(cfg, step) if status(j) == "running"]
+def pipeline_of(job: Path) -> str:
+    return info(job).get("pipeline") or "default"
+
+
+def running(cfg: dict, step: str | None = None, pipeline: str | None = None) -> list[Path]:
+    """the running jobs (of one pipeline when given)"""
+    return [j for j in all_jobs(cfg, step) if status(j) == "running" and (pipeline is None or pipeline_of(j) == pipeline)]

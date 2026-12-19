@@ -18,6 +18,7 @@ shift*.json
 
 # data and results
 /work/
+/pipelines/
 /lake/
 /runs/
 *.parquet

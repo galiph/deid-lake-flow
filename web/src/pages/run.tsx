@@ -71,11 +71,11 @@ function FieldInput({ f, v, set }: { f: Field; v: any; set: (v: any) => void }) 
     {info.text && <small className="muted">{info.text}</small>}</label>;
 }
 
-function StageCard({ k, s, focus, n, group }: { k: string; s: StageSpec; focus: boolean; n: number; group?: string }) {
+export function StageCard({ k, s, focus, n, group }: { k: string; s: StageSpec; focus: boolean; n: number; group?: string }) {
   const [shown, setShown] = useState<string | null>(null);
   const { jobs, reloadJobs, toast, cfg } = useApp();
   const [P, setP] = useState<Record<string, any>>(() => Object.fromEntries(s.fields.map((f) => [f.key, f.default ?? ""])));
-  const mine = (jobs || []).filter((j) => j.step === k);
+  const mine = (jobs || []).filter((j) => j.step === k && (j.pipeline || "default") === (cfg?.pipeline || "default"));
   const running = mine.some((j) => j.status === "running");
   const start = async () => {
     try { await api.start(k, P); toast(`${s.label} started`, "ok"); reloadJobs(); } catch (e: any) { toast(e.message, "err"); }

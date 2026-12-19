@@ -7,10 +7,11 @@ import { UnderstandPage } from "./pages/understand";
 import { JobsPage } from "./pages/jobs";
 import { TimesPage } from "./pages/times";
 import { DiagramPage } from "./pages/diagram";
+import { PipelinesPage } from "./pages/pipelines";
 import { ReviewPage } from "./pages/review";
 import { RunPage } from "./pages/run";
 import { TablesPage } from "./pages/tables";
-import { AppCtx, getTheme, setTheme, usePoll, type Theme } from "./util";
+import { AppCtx, getPipeline, getTheme, setPipeline, setTheme, usePoll, type Theme } from "./util";
 
 function useHash() {
   const [h, setH] = useState(location.hash || "#/understand");
@@ -23,7 +24,7 @@ function useHash() {
 }
 
 // first explore (Understand, Explore), then decide (Review), last deid (Tables)
-const PAGES: [string, string, string][] = [["understand", "◎", "Understand"], ["diagram", "⧉", "Diagram"], ["explore", "⌕", "Explore"], ["review", "◧", "Review"],
+const PAGES: [string, string, string][] = [["pipelines", "⇉", "Pipelines"], ["understand", "◎", "Understand"], ["diagram", "⧉", "Diagram"], ["explore", "⌕", "Explore"], ["review", "◧", "Review"],
   ["tables", "▦", "Tables"], ["run", "▶", "Run"], ["jobs", "≡", "Jobs"], ["times", "◷", "Times"], ["config", "⚙", "Config"]];
 
 export function App() {
@@ -44,6 +45,7 @@ export function App() {
 
   let body;
   if (page === "tables") body = <TablesPage />;
+  else if (page === "pipelines") body = <PipelinesPage />;
   else if (page === "run") body = <RunPage stage={parts[1]} />;
   else if (page === "jobs") body = <JobsPage name={parts[1] ? decodeURIComponent(parts[1]) : undefined} />;
   else if (page === "diagram") body = <DiagramPage focus={parts[1] ? decodeURIComponent(parts[1]) : undefined} />;
@@ -64,6 +66,7 @@ export function App() {
             ))}
           </nav>
           <span className="grow" />
+          <PipelineSwitch current={cfg?.pipeline || getPipeline()} />
           {cfg && !cfg.source.ready && <a className="chip warnchip" href="#/config" title="choose the database and its connection">no database set</a>}
           <ThemeButton />
           <UpdateButton />
@@ -73,6 +76,19 @@ export function App() {
       </div>
       <div className="toasts">{toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.msg}</div>)}</div>
     </AppCtx.Provider>
+  );
+}
+
+/** the pipeline this browser works on; every page shows that one's scope and results */
+function PipelineSwitch({ current }: { current: string }) {
+  const [d] = usePoll(api.pipelines, 15000);
+  const names = d ? d.pipelines.map((p) => p.name) : [current];
+  if (names.length < 2 && current === "default") return <a className="chip gray" href="#/pipelines" title="one pipeline: make another on the Pipelines page">default</a>;
+  return (
+    <select className="pipesel" value={current} title="the pipeline this browser works on"
+      onChange={(e) => { setPipeline(e.currentTarget.value); location.reload(); }}>
+      {names.map((n) => <option key={n} value={n}>⇉ {n}</option>)}
+    </select>
   );
 }
 

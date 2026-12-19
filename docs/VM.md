@@ -77,6 +77,13 @@ Find relations also reads the views of the scope's databases (any schema): a joi
 hint, and its values are tested like any other. Done when the relations you expect are accepted. The patient and visit
 roots are chosen later, after Classify, when the person columns are known.
 
+**Several schemas side by side: Pipelines page.** A pipeline is a scope with its own results (catalog, profiles,
+relations, classes, maps) under `pipelines/<name>/` in the app home; the first one, "default", is config.yaml's scope
+and `work/`. Make one with **New pipeline**, choose its scope on the Understand page, and run its steps while another
+pipeline runs its own. Each pipeline is a row of step boxes in run order: green done, blue running, red failed, amber
+older than a step it reads from (run it again). Click a box to open the step there; the selector in the top bar says
+which pipeline every page shows. Relations are found only between the tables of one pipeline.
+
 ## C. Decide every column
 
 **9. Run page → Review → Classify.** Done when the job says how many columns go to review.

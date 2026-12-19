@@ -8,6 +8,7 @@ machine except the Snowflake steps (jobs), which read the source tables.
 """
 from __future__ import annotations
 
+import contextvars
 import json
 import os
 import socket
@@ -16,7 +17,7 @@ import time
 from pathlib import Path
 
 import psutil
-from fastapi import Body, FastAPI, HTTPException, Query
+from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -38,9 +39,22 @@ CONFIG = os.environ.get("DEIDLAKE_CONFIG", str(C.DEFAULT_CONFIG))
 WEB = APP_DIR / "web" / "dist"
 
 
+PIPELINE = contextvars.ContextVar("pipeline", default="default")
+
+
+@app.middleware("http")
+async def which_pipeline(request: Request, call_next):
+    """the pipeline the page works on: the deidlake_pipeline cookie (the top bar sets it), "default" without one"""
+    PIPELINE.set(request.cookies.get("deidlake_pipeline") or "default")
+    return await call_next(request)
+
+
 def cfg() -> dict:
     try:
+        c = C.load(CONFIG, PIPELINE.get())
+    except ValueError as e:                                      # a pipeline that is gone: back to the default
         c = C.load(CONFIG)
+        c["_pipeline_error"] = str(e)
     except Exception as e:                                       # noqa: BLE001
         raise HTTPException(500, f"cannot read the config {CONFIG}: {e}")
     C.apply(c)
@@ -79,7 +93,8 @@ def get_config():
             "license": {"path": str(lic), "present": lic.exists(), "keys": lic_keys},
             "connection": {"path": c["connection"], "names": _secret_names(Path(c["connection"]))},
             "shift": {"path": c["shift"], "present": Path(c["shift"]).exists()}, "source": _source(c),
-            "raw": Path(c["_path"]).read_text(), **S.public()}
+            "raw": Path(c["_path"]).read_text(), "pipeline": c["_pipeline"], "pipeline_error": c.get("_pipeline_error"),
+            **S.public()}
 
 
 @app.put("/api/config/raw")
@@ -142,7 +157,11 @@ def scope_tables():
 def put_scope(body: dict = Body(...)):
     """{scope: {"MY_DB.MY_SCHEMA": []}}: the schemas (and tables) to work on, written into config.yaml"""
     try:
-        C.set_scope(cfg()["_path"], body.get("scope") or {})
+        c = cfg()
+        if c["_pipeline"] == "default":
+            C.set_scope(c["_path"], body.get("scope") or {})
+        else:
+            C.set_pipeline_scope(c["_pipeline"], body.get("scope") or {})
     except ValueError as e:
         bad(e)
     return get_config()
@@ -317,6 +336,39 @@ def stop_job(name: str):
     return JI.summary(c, job)
 
 
+@app.get("/api/pipelines")
+def get_pipelines():
+    """every pipeline with its steps in run order: the last job of each, and whether an earlier step ran after it"""
+    c = cfg()
+    pub = S.public()
+    flow, needs = pub["flow"], pub["needs"]
+    jobs = [JI.summary(c, j) for j in J.all_jobs(c)[:2000]]
+    out = []
+    for p in C.pipelines(c):
+        last = {}
+        for j in jobs:                                           # newest first
+            if j["pipeline"] == p["name"] and j["step"] in flow and j["step"] not in last:
+                last[j["step"]] = j
+        steps = []
+        for k in flow:
+            j = last.get(k)
+            newer = [n for n in needs.get(k, []) if j and j["status"] == "done" and last.get(n)
+                     and last[n]["status"] == "done" and (last[n]["started"] or 0) > (j["started"] or 0)]
+            steps.append({"stage": k, "job": j, "stale": bool(newer), "newer": newer})
+        out.append({"name": p["name"], "scope": p["scope"], "made": p["made"], "steps": steps,
+                    "running": sum(1 for s in steps if s["job"] and s["job"]["status"] == "running")})
+    return {"pipelines": out, "current": c["_pipeline"]}
+
+
+@app.post("/api/pipelines")
+def post_pipeline(body: dict = Body(...)):
+    """{name, scope?}: a new pipeline with its own scope and work folder"""
+    try:
+        return C.create_pipeline(cfg(), str(body.get("name") or "").strip(), body.get("scope") or {})
+    except ValueError as e:
+        bad(e)
+
+
 @app.post("/api/stages/{stage}/start")
 def start_stage(stage: str, body: dict = Body(...)):
     """{params: {...}}: start a stage's job"""
@@ -325,9 +377,9 @@ def start_stage(stage: str, body: dict = Body(...)):
         params, label = S.build(c, stage, body.get("params") or {})
     except (ValueError, KeyError) as e:
         bad(e)
-    busy = J.running(c, stage)
+    busy = J.running(c, stage, c["_pipeline"])
     if busy and not (S.spec(stage) or {}).get("parallel"):
-        bad(ValueError(f"{stage} is running already ({busy[0].name}): wait for it or stop it"), 409)
+        bad(ValueError(f"{stage} is running already in pipeline {c['_pipeline']} ({busy[0].name}): wait for it or stop it"), 409)
     return JI.summary(c, J.start(c, stage, params, body.get("label") or label))
 
 

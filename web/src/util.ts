@@ -37,3 +37,9 @@ export function setTheme(t: Theme) {
   localStorage.setItem("deidlake.theme", t);
   document.documentElement.dataset.theme = t;
 }
+
+/** the pipeline this browser works on: a cookie, so every request (downloads and links too) carries it to the server */
+export const getPipeline = (): string => decodeURIComponent((document.cookie.match(/(?:^|; )deidlake_pipeline=([^;]*)/) || [])[1] || "default");
+export function setPipeline(name: string) {
+  document.cookie = `deidlake_pipeline=${encodeURIComponent(name)}; path=/; max-age=31536000; samesite=strict`;
+}

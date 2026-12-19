@@ -38,7 +38,7 @@ export function UnderstandPage() {
     try { await api.start(stage, {}); toast(`${stage} started`, "ok"); reloadJobs(); } catch (e: any) { toast(e.message, "err"); }
   };
   if (!d) return <div className="page"><div className="empty">Loading…</div></div>;
-  const job = (step: string) => (jobs || []).find((j) => j.step === step && j.status === "running");
+  const job = (step: string) => (jobs || []).find((j) => j.step === step && j.status === "running" && (j.pipeline || "default") === (cfg?.pipeline || "default"));
   const g = d.graph;
   // audit: who made or changed the row (CREATED_BY, ..._USERNAME -> a user table); kept apart unless confirmed
   const audit = (r: URelation) => !!r.audit && r.said !== "confirmed";

@@ -3,7 +3,7 @@
 export type JobStatus = "running" | "done" | "failed" | "stopped";
 export interface Progress { done: number; total: number; pct: number; text: string }
 export interface Job {
-  name: string; step: string; label: string; params: Record<string, any>; status: JobStatus; started: number | null;
+  name: string; step: string; pipeline?: string; label: string; params: Record<string, any>; status: JobStatus; started: number | null;
   duration: number; progress: Progress | null; result: string | null; error: string | null; log?: string;
 }
 export interface Field { key: string; label: string; type: "text" | "int" | "float" | "select" | "textarea" | "bool" | "table" | "scope";
@@ -14,6 +14,7 @@ export interface Config {
   path: string; home: string; work_dir: string; lake_dir: string; runs_dir: string; python: string; raw: string; scope: Record<string, string[]>; profile: { sample_rows: number; tail: boolean; longest: boolean };
   check: { name: string; value: string; exists: boolean | null }[];
   license: { path: string; present: boolean; keys: string[] }; connection: { path: string; names: string[] }; shift: { path: string; present: boolean }; source: { kind: string; where: string | null; ready: boolean };
+  pipeline?: string; pipeline_error?: string | null;
   stages: Record<string, StageSpec>; groups: { key: string; label: string; stages: string[] }[]; flow?: string[];
 }
 export interface StepTimes { step: string; runs: number; done: number; total: number; avg: number | null; max: number | null; last: number | null; items: number; item_avg: number | null }
@@ -118,6 +119,8 @@ export const api = {
   understandAct: (body: Record<string, any>) => req<{ message: string }>("POST", "/api/understand/action", body),
   understandColumns: (tables: string[]) => req<Record<string, UColumn[]>>("POST", "/api/understand/columns", { tables }),
   fieldInfo: (path: string) => req<{ placeholder?: string; text?: string }>("GET", `/api/${path}`),
+  pipelines: () => req<Pipelines>("GET", "/api/pipelines"),
+  newPipeline: (name: string, scope?: Record<string, string[]>) => req<{ name: string }>("POST", "/api/pipelines", { name, scope }),
   understandOverlap: (child: string[], parent: string[]) => req<UOverlap>("POST", "/api/understand/overlap", { child, parent }),
   saveSourceUrl: (url: string) => req<{ message: string }>("PUT", "/api/config/source_url", { url }),
   setProfile: (p: { sample_rows?: number; tail?: boolean; longest?: boolean }) => req<Config>("PUT", "/api/config/profile", p),
@@ -126,3 +129,7 @@ export const api = {
   setSource: (kind: string, path = "") => req<Config>("PUT", "/api/config/source", { kind, path }),
   testSource: () => req<{ ok: boolean; kind: string; message: string; seconds?: number }>("POST", "/api/config/source/test"),
 };
+
+export interface PipeStep { stage: string; job: Job | null; stale: boolean; newer?: string[] }
+export interface Pipeline { name: string; scope: Record<string, string[]>; made: string | null; steps: PipeStep[]; running: number }
+export interface Pipelines { pipelines: Pipeline[]; current: string }

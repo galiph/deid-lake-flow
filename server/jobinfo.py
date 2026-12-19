@@ -19,7 +19,7 @@ def summary(cfg: dict, job: Path, deep: bool = False, lines: int = 200) -> dict:
     log = (job / "log.txt").read_text(errors="replace") if (job / "log.txt").exists() else ""
     st = J.status(job)
     p = PR.parse(i["step"], log, i.get("params"))
-    out = {"name": job.name, "step": i["step"], "label": i.get("label") or "", "params": i.get("params") or {},
+    out = {"name": job.name, "step": i["step"], "pipeline": i.get("pipeline") or "default", "label": i.get("label") or "", "params": i.get("params") or {},
            "status": st, "started": i.get("started"), "duration": J.duration(job), "progress": p["progress"],
            "result": p["result"], "error": p["error"] if st == "failed" else None}
     if deep:

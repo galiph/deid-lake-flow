@@ -222,3 +222,20 @@ table.grid th.n { text-align: right; }
 .jobview.inline { margin: 4px 0 10px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
 .jobview.inline pre.log { max-height: 320px; }
 .chev { display: inline-block; width: 12px; color: var(--muted); transition: transform .15s; } .chev.on { transform: rotate(90deg); }
+
+.pipesel { width: auto; padding: 2px 6px; font-size: 12px; }
+.prow.cur { border-color: var(--accent, #3b82f6); }
+.prow header { gap: 10px; }
+.pflow { display: flex; align-items: stretch; gap: 4px; overflow-x: auto; padding-bottom: 6px; }
+.parrow { align-self: center; color: var(--muted); }
+.pbox { min-width: 118px; max-width: 150px; padding: 7px 9px; border: 1px solid var(--line); border-left: 4px solid var(--line);
+  border-radius: 6px; background: var(--bg2); cursor: pointer; font-size: 12px; }
+.pbox:hover { background: var(--bg3); } .pbox.on { outline: 2px solid var(--accent, #3b82f6); }
+.pbox .pname { font-weight: 600; white-space: nowrap; } .pbox .pstate { color: var(--muted); font-size: 11px; }
+.pbox .pmeta { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pbox.done { border-left-color: var(--green); } .pbox.running { border-left-color: #3b82f6; }
+.pbox.failed { border-left-color: var(--red); } .pbox.stopped { border-left-color: var(--muted); }
+.pbox.stale { border-left-color: var(--amber); }
+.pbox .pbar { height: 4px; background: var(--bg3); border-radius: 2px; margin-top: 4px; }
+.pbox .pbar div { height: 4px; background: #3b82f6; border-radius: 2px; }
+.pstage { margin-top: 10px; }
