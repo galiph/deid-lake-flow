@@ -56,9 +56,11 @@ function ScopeChooser({ v, set }: { v: any; set: (v: any) => void }) {
   );
 }
 
-function FieldInput({ f, v, set }: { f: Field; v: any; set: (v: any) => void }) {
+type Info = { placeholder?: string; text?: string; actions?: { label: string; params: Record<string, any> }[] };
+
+function FieldInput({ f, v, set, run, busy }: { f: Field; v: any; set: (v: any) => void; run?: (p: Record<string, any>) => void; busy?: boolean }) {
   const { jobs } = useApp();
-  const [info, setInfo] = useState<{ placeholder?: string; text?: string }>({});
+  const [info, setInfo] = useState<Info>({});
   const done = (jobs || []).filter((j) => j.status !== "running").length;
   useEffect(() => { if (f.info) api.fieldInfo(f.info).then(setInfo).catch(() => setInfo({})); }, [f.info, done]);
   if (f.type === "scope") return <div className="field"><span>{f.label}</span><ScopeChooser v={v} set={set} /></div>;
@@ -68,7 +70,9 @@ function FieldInput({ f, v, set }: { f: Field; v: any; set: (v: any) => void }) 
     : <input value={v ?? ""} placeholder={info.placeholder || f.placeholder} inputMode={f.type === "int" || f.type === "float" ? "decimal" : undefined}
         onChange={(e) => set(f.type === "int" ? (e.target.value === "" ? "" : parseInt(e.target.value) || 0) : f.type === "float" ? e.target.value : e.target.value)} />;
   return <label className="field"><span>{f.label}</span>{input}{f.help && <small className="muted">{f.help}</small>}
-    {info.text && <small className="muted">{info.text}</small>}</label>;
+    {info.text && <small className="muted">{info.text}</small>}
+    {run && (info.actions || []).length > 0 && <span className="row" style={{ marginTop: 4 }}>{info.actions!.map((a) =>
+      <button key={a.label} type="button" className="btn small" disabled={busy} onClick={() => run(a.params)}>{a.label}</button>)}</span>}</label>;
 }
 
 export function StageCard({ k, s, focus, n, group }: { k: string; s: StageSpec; focus: boolean; n: number; group?: string }) {
@@ -77,18 +81,18 @@ export function StageCard({ k, s, focus, n, group }: { k: string; s: StageSpec; 
   const [P, setP] = useState<Record<string, any>>(() => Object.fromEntries(s.fields.map((f) => [f.key, f.default ?? ""])));
   const mine = (jobs || []).filter((j) => j.step === k && (j.pipeline || "default") === (cfg?.pipeline || "default"));
   const running = mine.some((j) => j.status === "running");
-  const start = async () => {
-    try { await api.start(k, P); toast(`${s.label} started`, "ok"); reloadJobs(); } catch (e: any) { toast(e.message, "err"); }
+  const start = async (extra: Record<string, any> = {}) => {
+    try { await api.start(k, { ...P, ...extra }); toast(`${s.label} started`, "ok"); reloadJobs(); } catch (e: any) { toast(e.message, "err"); }
   };
   const needs = [s.snowflake && cfg && !cfg.connection.names.length ? "Snowflake settings" : "", s.spark && cfg && !cfg.license.present ? "the licence" : ""].filter(Boolean);
   return (
     <section id={`stage-${k}`} className={`panel stage ${focus ? "focus" : ""}`}>
       <header><span className="stepno">{n}</span><h3>{s.icon} {s.label}</h3>{group && <span className="tag gray">{group}</span>}{s.snowflake && <span className="tag">Snowflake</span>}{s.spark && <span className="tag">Spark NLP</span>}<span className="grow" />
-        <button className="btn primary" disabled={running} onClick={start}>{running ? "running…" : "Start"}</button></header>
+        <button className="btn primary" disabled={running} onClick={() => start()}>{running ? "running…" : "Start"}</button></header>
       <div className="body">
         <p className="blurb">{s.blurb}</p>
         {needs.length > 0 && <p className="warn small">needs {needs.join(" and ")}: <a href="#/config">Config</a></p>}
-        <div className="form">{s.fields.map((f) => <FieldInput key={f.key} f={f} v={P[f.key]} set={(v) => setP({ ...P, [f.key]: v })} />)}</div>
+        <div className="form">{s.fields.map((f) => <FieldInput key={f.key} f={f} v={P[f.key]} set={(v) => setP({ ...P, [f.key]: v })} run={start} busy={running} />)}</div>
         {mine.slice(0, 3).map((j) => <Fragment key={j.name}>
           <JobLine j={j} open={shown === j.name} onOpen={() => setShown(shown === j.name ? null : j.name)} />
           {shown === j.name && <JobView name={j.name} inline />}

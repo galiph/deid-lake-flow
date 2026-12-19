@@ -246,6 +246,10 @@ def find(source, work_dir: str, u: dict, declared=(), view_pairs=(), again=False
         keep(p)
     store.save_overlap_cache(work_dir, cache)
     measured = {id(p) for p in known + todo}
+    waiting = {"view": 0, "name": 0, "weak name": 0, "values only": 0}    # what the budget left for the next run
+    for p in open_:
+        if id(p) not in measured:
+            waiting["view" if p.get("views") else "name" if p["hint"] >= 2 else "weak name" if p["hint"] else "values only"] += 1
     for p in (p for p in open_ if id(p) not in measured):
         if p["hint"] >= 3 and rid(p["child"], p["parent"]) not in found:
             found[rid(p["child"], p["parent"])] = dict(p, containment=None, tried=None, untested=True)
@@ -269,7 +273,8 @@ def find(source, work_dir: str, u: dict, declared=(), view_pairs=(), again=False
         r["best"] = best[tuple(r["child"])][0] == r["id"] and r["confidence"] > 0
     rels.sort(key=lambda r: (-r["confidence"], r["id"]))
     say(f"{len(pairs)} candidate pairs, {len(todo)} new value tests in {time.time() - t0:.0f}s, {len(known)} from earlier runs"
-        + (f", {skipped} over the budget" if skipped else "") + (f", {errors} failed" if errors else "")
+        + (f", {skipped} over the budget ({', '.join(f'{v} {k}' for k, v in waiting.items() if v)})" if skipped else "")
+        + (f", {errors} failed" if errors else "")
         + f"; {sum(r['best'] for r in rels)} relations")
     return {"relations": rels, "pairs": len(pairs), "tested": len(todo) + len(known), "new_tests": len(todo), "known": len(known),
-            "skipped": skipped, "errors": errors, "seconds": round(time.time() - t0, 1), "budget": u["max_pairs"]}
+            "skipped": skipped, "waiting": waiting, "errors": errors, "seconds": round(time.time() - t0, 1), "budget": u["max_pairs"]}

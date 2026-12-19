@@ -102,7 +102,7 @@ def budget(cfg: dict) -> dict:
     """what to put in Find relations' "value overlap tests at most": the default, and what the last run left waiting"""
     u = store.settings(cfg)
     rel = store.relations(cfg["work_dir"]) or {}
-    out = {"placeholder": f"{u['max_pairs']} (config.yaml understand.max_pairs)", "text": ""}
+    out = {"placeholder": f"{u['max_pairs']} (config.yaml understand.max_pairs)", "text": "", "actions": []}
     if not rel.get("made"):
         out["text"] = f"No run yet. Each value test takes a moment in the database; the strongest hints go first."
         return out
@@ -118,8 +118,18 @@ def budget(cfg: dict) -> dict:
     t = f"Last run ({rel['made']}): {new:,} new value tests" + (f" in {_dur(secs)}" if secs else "")
     t += f", {known:,} from earlier runs" if known else ""
     if waiting:
-        t += f". {waiting:,} pairs wait for a test: the next run takes them first"
-        t += f" (all of them: about {_dur(waiting * each)} at the last run's speed; put {waiting:,} or more here)" if each else ""
+        kinds = rel.get("waiting") or {}
+        why = {"view": "joined in a view", "name": "names agree", "weak name": "names partly agree",
+               "values only": "only the counts fit, no name hint: mostly code columns, rarely a relation"}
+        t += f". {waiting:,} pairs wait for a test, the strongest hints first"
+        if kinds:
+            t += ": " + "; ".join(f"{v:,} {why[k]}" for k, v in kinds.items() if v)
+        about = f" (about {_dur(waiting * each)})" if each else ""
+        out["actions"] = [{"label": f"Test all {waiting:,} waiting{about}", "params": {"max_pairs": waiting + 100}}]
+        strong = (kinds.get("view") or 0) + (kinds.get("name") or 0) + (kinds.get("weak name") or 0)
+        if kinds and 0 < strong < waiting:
+            out["actions"].insert(0, {"label": f"Test the {strong:,} with a name or view hint"
+                                      + (f" (about {_dur(strong * each)})" if each else ""), "params": {"max_pairs": strong}})
     else:
         t += ". Every candidate pair is measured: a new run asks only pairs new since then (new tables, new profiles)"
     out["text"] = t + "."
