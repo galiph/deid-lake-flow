@@ -25,7 +25,9 @@ export function Bar({ pct, text }: { pct: number; text?: string }) {
 export function JobLine({ j, open, onOpen }: { j: Job; open?: boolean; onOpen?: () => void }) {
   const { go, reloadJobs, toast } = useApp();
   return (
-    <div className={`jobline ${open ? "pick" : ""}`} onClick={() => onOpen ? onOpen() : go(`#/jobs/${encodeURIComponent(j.name)}`)}>
+    <div className={`jobline ${open ? "pick" : ""}`} onClick={() => onOpen ? onOpen() : go(`#/jobs/${encodeURIComponent(j.name)}`)}
+      title={onOpen ? (open ? "hide the log" : "show the log") : "open on the Jobs page"}>
+      {onOpen && <span className={`chev ${open ? "on" : ""}`}>▸</span>}
       <Status s={j.status} />
       <b>{j.label || j.step}</b>
       <span className="grow">{j.status === "running" && j.progress ? <Bar pct={j.progress.pct} text={j.progress.text} /> : <span className="muted">{j.error || j.result || ""}</span>}</span>
