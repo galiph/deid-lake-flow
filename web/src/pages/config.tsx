@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Panel } from "../components/ui";
-import { useApp } from "../util";
+import { getTheme, setTheme, useApp, type Theme } from "../util";
 
 const CONN = ["ACCOUNT", "USER", "PASSWORD", "ROLE", "WAREHOUSE", "AUTHENTICATOR", "PRIVATE_KEY_FILE"];
 const KINDS: { kind: string; label: string; note: string }[] = [
@@ -75,6 +75,7 @@ export function ConfigPage() {
           </>}
           {test && test !== "running" && <div className={test.ok ? "oknote" : "weaknote"}>{test.ok ? "✓ " : "✗ "}{test.message}{test.seconds != null ? ` (${test.seconds}s)` : ""}</div>}
         </Panel>
+        <Appearance />
         <Panel title="Paths">
           <table className="grid small"><tbody>
             {cfg.check.map((c) => <tr key={c.name}><td>{c.name}</td><td className="mono">{c.value}</td><td>{c.exists === false ? <span className="warn">missing</span> : c.exists ? "✓" : <span className="muted">made when needed</span>}</td></tr>)}
@@ -104,5 +105,18 @@ export function ConfigPage() {
         <textarea className="mono raw" rows={24} value={raw} onChange={(e) => setRaw(e.target.value)} spellCheck={false} />
       </Panel>
     </div>
+  );
+}
+
+/** dark or light, for this browser */
+function Appearance() {
+  const [t, setT] = useState<Theme>(getTheme());
+  const pick = (x: Theme) => { setTheme(x); setT(x); };
+  return (
+    <Panel title="Appearance">
+      <div className="seg">{(["dark", "light"] as Theme[]).map((x) =>
+        <button key={x} className={t === x ? "on" : ""} onClick={() => pick(x)}>{x === "dark" ? "☾ Dark" : "☀ Light"}</button>)}</div>
+      <p className="muted small">Kept in this browser; other browsers keep their own.</p>
+    </Panel>
   );
 }

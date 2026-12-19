@@ -29,3 +29,11 @@ export const useApp = () => useContext(AppCtx);
 export const HUE: Record<string, number> = { id: 215, name: 345, first_name: 345, middle_name: 345, last_name: 345, timestamp: 270, date: 270,
   masked: 28, free_text: 48, rule_based_free_text: 60, address: 165, city: 165, state: 165, zip: 165, country: 165, email: 190, phone: 190,
   age: 305, organization: 305 };
+
+/** the colour theme of this browser: dark (default) or light; kept in the browser (localStorage), set on the Config page */
+export type Theme = "dark" | "light";
+export const getTheme = (): Theme => (localStorage.getItem("deidlake.theme") === "light" ? "light" : "dark");
+export function setTheme(t: Theme) {
+  localStorage.setItem("deidlake.theme", t);
+  document.documentElement.dataset.theme = t;
+}
