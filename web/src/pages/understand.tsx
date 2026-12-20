@@ -136,23 +136,73 @@ function TablesPanel({ g, d, open, setOpen, act }: { g: NonNullable<Understand["
   );
 }
 
-// the patient and visit roots: Classify reads them (a column that points to the patient or visit key is an identifier)
+// the patient and visit roots: Classify reads them (a column that points to the patient or visit key is an identifier).
+// Each root shows its candidates side by side with the evidence a root should have, so a person who does not know the
+// database can choose by the numbers.
 export function Roots({ g, act }: { g: NonNullable<Understand["graph"]>; act: (b: Record<string, any>) => void }) {
   return <Panel title="Roots" right={<span className="muted small">the patient and visit keys: Classify and the patient tree start from them</span>}>
-    {(["patient", "visit"] as const).map((which) => {
-      const r = g.roots[which];
-      return <div key={which} className="root">
-        <div><b>{which}</b>: {r.current ? <><b>{short(r.current.table)}</b>{r.current.column ? `.${r.current.column}` : ""} <span className="muted small">
-          {r.chosen ? "chosen" : "suggested"}{r.chosen ? "" : ` · ${r.current.why}`}</span></> : <span className="muted">none found</span>}
-          {r.chosen && <> <button className="btn small" onClick={() => act({ action: "root", which, table: null })}>back to the suggestion</button></>}</div>
-        {r.current && !r.chosen && <button className="btn small" onClick={() => act({ action: "root", which, table: r.current!.table, column: r.current!.column })}>Confirm</button>}
-        {r.suggested.filter((s: URoot) => s.table !== r.current?.table).length > 0 &&
-          <div className="small muted">{r.chosen ? "suggested: " : "or: "}{r.suggested.filter((s: URoot) => s.table !== r.current?.table).map((s: URoot) =>
-            <span key={s.table} className="nowrap"><a onClick={() => act({ action: "root", which, table: s.table, column: s.column })} title={s.why}>
-              use {short(s.table)}{s.column ? `.${s.column}` : ""}</a>{" · "}</span>)}</div>}
-      </div>;
-    })}
+    {(["patient", "visit"] as const).map((which) => <RootCompare key={which} which={which} g={g} act={act} />)}
   </Panel>;
+}
+
+type Check = { label: string; hint: string; value: (t: UTable) => string; ok: (t: UTable) => boolean | null };
+
+function RootCompare({ which, g, act }: { which: "patient" | "visit"; g: NonNullable<Understand["graph"]>; act: (b: Record<string, any>) => void }) {
+  const r = g.roots[which];
+  const byKey = Object.fromEntries(g.tables.map((t) => [t.key, t]));
+  const seen = new Set<string>();
+  const cands = [r.current, ...r.suggested].filter((c): c is URoot => !!c && !!byKey[c.table] && !seen.has(c.table) && !!seen.add(c.table));
+  const patient = g.roots.patient.current?.table;
+  const pt = patient ? byKey[patient] : undefined;
+  const keys = new Set(cands.map((c) => c.table));
+  const maxIn = Math.max(0, ...cands.map((c) => byKey[c.table].in));
+  // what a table points to, without itself and its copies in other schemas (the same table name)
+  const parents = (t: UTable) => t.parents.filter((p) => p !== t.key && short(p) !== t.table);
+  const lookups = (t: UTable) => parents(t).filter((p) => byKey[p]?.role !== "lookup");
+  const isPatient = (p: string) => !!pt && (p === pt.key || short(p) === pt.table);
+  const two = (k: string) => k.split(".").slice(-2).join(".");
+  const rows = (t: UTable) => t.rows == null ? "?" : num(t.rows);
+  const checks: Check[] = which === "patient" ? [
+    { label: "person columns", hint: "a patient table holds names, phones, ZIP codes, birth dates: 2 or more",
+      value: (t) => `${t.person.length}`, ok: (t) => t.person.length >= 2 },
+    { label: "points to", hint: "a patient table points nowhere, or only to code lists",
+      value: (t) => lookups(t).length ? lookups(t).map(short).slice(0, 3).join(", ") + (lookups(t).length > 3 ? ", …" : "") : "nothing (or code lists)",
+      ok: (t) => lookups(t).length === 0 },
+    { label: "tables pointing to it", hint: "most of the tables are about the patient: the most of the candidates",
+      value: (t) => `${t.in} (reached by ${t.reach})`, ok: (t) => t.in > 0 && t.in === maxIn },
+    { label: "rows", hint: "fewer than the visit table: a patient has many visits",
+      value: rows, ok: (t) => { const v = g.roots.visit.current && byKey[g.roots.visit.current.table]; return t.rows == null || !v || v.rows == null ? null : t.rows <= v.rows; } },
+  ] : [
+    { label: "points to the patient", hint: "a visit belongs to a patient: it points to the patient root",
+      value: (t) => pt ? (parents(t).some(isPatient) ? "yes" : "no") : "no patient root", ok: (t) => parents(t).some(isPatient) },
+    { label: "a detail of another candidate", hint: "a table that points to another candidate is a detail of it (billing, procedures of a visit)",
+      value: (t) => parents(t).filter((p) => keys.has(p)).map(short).join(", ") || "no",
+      ok: (t) => !parents(t).some((p) => keys.has(p)) },
+    { label: "tables pointing to it", hint: "procedures, results, bills point to the visit: the most of the candidates",
+      value: (t) => `${t.in}`, ok: (t) => t.in > 0 && t.in === maxIn },
+    { label: "dates", hint: "a visit has a date",
+      value: (t) => t.dates.length ? `${t.dates.length}: ${t.dates.slice(0, 2).join(", ")}${t.dates.length > 2 ? ", …" : ""}` : "none", ok: (t) => t.dates.length > 0 },
+    { label: "rows", hint: "more than the patient table: a patient has many visits",
+      value: rows, ok: (t) => t.rows == null || !pt || pt.rows == null ? null : t.rows >= pt.rows },
+  ];
+  const score = (t: UTable) => checks.filter((c) => c.ok(t) === true).length;
+  const mark = (v: boolean | null) => v === null ? <span className="muted">·</span> : v ? <span className="okmark">✓</span> : <span className="nomark">✗</span>;
+  return <div className="root">
+    <div><b>{which}</b>: {r.current ? <><b>{short(r.current.table)}</b>{r.current.column ? `.${r.current.column}` : ""} <span className="muted small">
+      {r.chosen ? "chosen by you" : "suggested, not confirmed (Classify uses it all the same)"}</span></> : <span className="muted">none found</span>}
+      {r.chosen && <> <button className="btn small" onClick={() => act({ action: "root", which, table: null })}>back to the suggestion</button></>}</div>
+    {cands.length > 0 && <div className="scrollx"><table className="grid rootcmp">
+      <thead><tr><th>what a {which} root has</th>{cands.map((c) => <th key={c.table} className={c.table === r.current?.table ? "cur" : ""}>
+        {two(c.table)}{c.column ? <span className="muted">.{c.column}</span> : null}
+        <div className="small muted">{score(byKey[c.table])} of {checks.length} ✓</div></th>)}</tr></thead>
+      <tbody>{checks.map((ch) => <tr key={ch.label}><td title={ch.hint}>{ch.label}<div className="small muted">{ch.hint}</div></td>
+        {cands.map((c) => { const t = byKey[c.table]; return <td key={c.table} className={c.table === r.current?.table ? "cur" : ""}>{mark(ch.ok(t))} {ch.value(t)}</td>; })}</tr>)}
+        <tr><td />{cands.map((c) => <td key={c.table} className={c.table === r.current?.table ? "cur" : ""}>
+          {c.table === r.current?.table
+            ? (r.chosen ? <span className="muted small">in use</span> : <button className="btn small primary" onClick={() => act({ action: "root", which, table: c.table, column: c.column })}>Confirm</button>)
+            : <button className="btn small" onClick={() => act({ action: "root", which, table: c.table, column: c.column })}>Use this one</button>}</td>)}</tr>
+      </tbody></table></div>}
+  </div>;
 }
 
 function TableNotes({ t, act, rel }: { t: UTable; act: (b: Record<string, any>) => void; rel: boolean }) {

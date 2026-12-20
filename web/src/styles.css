@@ -275,3 +275,9 @@ pre.logbox { max-height: 320px; margin: 6px 0 0; }
 .grip { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 5; }
 .grip:hover, body.dragging .grip { background: linear-gradient(90deg, transparent 3px, var(--blue) 3px, var(--blue) 5px, transparent 5px); }
 body.dragging { cursor: col-resize; user-select: none; }
+.rootcmp { margin: 6px 0 4px; font-size: 12.5px; }
+.rootcmp td, .rootcmp th { vertical-align: top; padding: 5px 10px; }
+.rootcmp td:first-child { min-width: 220px; }
+.rootcmp .cur { background: color-mix(in srgb, var(--blue) 8%, transparent); }
+.okmark { color: var(--green, #2e9e5b); font-weight: 600; } .nomark { color: var(--red, #c0392b); font-weight: 600; }
+.scrollx { overflow-x: auto; }
