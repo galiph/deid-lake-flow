@@ -258,6 +258,16 @@ pre.logbox { max-height: 320px; margin: 6px 0 0; }
 .page.narrow { max-width: 980px; margin-left: auto; margin-right: auto; width: 100%; }
 .subhead { margin: 14px 0 4px; font-size: 13px; }
 .subhead.first { margin-top: 0; }
-.facets { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.facets select { font-size: 11.5px; padding: 2px 4px; max-width: 220px; }
-.facets select.on { border-color: var(--blue); color: var(--blue); }
+.searchrow { display: flex; gap: 6px; align-items: center; }
+.searchrow input[type=search] { flex: 1; min-width: 0; }
+.searchrow .btn.small { padding: 3px 8px; font-size: 12px; white-space: nowrap; }
+.searchrow .btn.on { border-color: var(--blue); color: var(--blue); }
+.ordersel { font-size: 11.5px; padding: 2px 4px; width: auto; }
+.filterpanel { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); max-height: 320px; overflow: auto; }
+.facet { display: flex; flex-direction: column; gap: 3px; }
+.facet .flabel { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.fvals { display: flex; flex-wrap: wrap; gap: 4px; }
+.fval { border: 1px solid var(--line); background: var(--bg2); color: inherit; border-radius: 10px; padding: 1px 8px; font: inherit; font-size: 11.5px; cursor: pointer; }
+.fval:hover { border-color: var(--blue); }
+.fval.on { border-color: var(--blue); background: var(--blue); color: #fff; }
+.fval.on .muted { color: inherit; opacity: .8; }

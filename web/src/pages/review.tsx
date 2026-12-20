@@ -8,7 +8,8 @@ import { Chip, Meter } from "../components/ui";
 import { HUE, num, useApp } from "../util";
 
 const QUICK: [string, string][] = [["ok", "o"], ["none", "n"], ["id", "i"], ["masked", "m"], ["name", "a"], ["timestamp", "t"], ["phone", "h"], ["free_text", "f"]];
-const TABS: [string, string][] = [["todo", "To decide"], ["done", "Decided"], ["model", "By model"], ["auto", "Automatic"], ["ok", "Approved"], ["conflict", "Conflicts"], ["run", "Run problem"], ["all", "All"]];
+// the state of a column's decision; conflicts, approvals, the model and run problems are filters (FACETS, "show only")
+const TABS: [string, string][] = [["todo", "To decide"], ["done", "Decided"], ["auto", "Automatic"], ["all", "All"]];
 const FROM: Record<string, string> = { approval: "approved", decision: "your decision", table: "this table only", gold: "hand-made map", model: "model", rules: "rules" };
 const EVIDENCE: Record<string, string> = { values: "values seen", masked: "masked in this copy", partly: "partly masked", empty: "no values", "": "not known", unknown: "not profiled" };
 const ISSUE: Record<string, string> = {
@@ -38,6 +39,7 @@ export function ReviewPage() {
   const [schema, setSchema] = useState(localStorage.getItem("deidlake.schema") || "");
   const [tab, setTab] = useState("todo");
   const [q, setQ] = useState("");
+  const [filterOpen, setFilterOpen] = useState(false);
   const [f, setF] = useState<Record<string, string>>(() => { try { return JSON.parse(localStorage.getItem("deidlake.filters") || "{}"); } catch { return {}; } });
   const setFilter = (k: string, v: string) => { const n = { ...f, [k]: v }; if (!v) delete n[k]; setF(n); localStorage.setItem("deidlake.filters", JSON.stringify(n)); };
   const [tq, setTq] = useState("");
@@ -72,7 +74,7 @@ export function ReviewPage() {
   const inTable = (it: Item) => (table === null ? mine(it).length > 0 : it.tables.includes(table));
   // the last Run of a table on the Tables page (map, check, deid, compare, verify) found a problem with this column
   const runProblem = (it: Item) => (it.run_problem || []).find((p, i) => p && inView(it.tables[i])) || "";
-  const inTab = (it: Item) => tab === "all" || (tab === "run" ? !!runProblem(it) : tab === "model" ? byModel(it) && !approved(it) : tab === "conflict" ? it.conflict : kind(it) === tab);
+  const inTab = (it: Item) => tab === "all" || (tab === "done" ? kind(it) === "done" || kind(it) === "ok" : kind(it) === tab);
   // the filters above the list (as in the first app): per table values count in the tables in view
   const inViewOf = <T,>(it: Item, list: T[]) => it.tables.map((id, i) => [id, list[i]] as [number, T]).filter(([id]) => inView(id)).map(([, v]) => v);
   const FACETS: { key: string; label: string; of: (it: Item) => string[] }[] = [
@@ -81,8 +83,11 @@ export function ReviewPage() {
     { key: "seen", label: "profile saw", of: (it) => [...new Set(inViewOf(it, it.evidence).map((e) => EVIDENCE[e] ?? (e || "not known")))] },
     { key: "source", label: "why", of: (it) => [it.source || "–"] },
     { key: "type", label: "data type", of: (it) => [it.type] },
-    { key: "tail", label: "tail", of: (it) => [inViewOf(it, it.outliers).some((n) => n > 0) ? "odd values in the tail" : inViewOf(it, it.outliers).some((n) => n === 0) ? "tail looks like the column" : "no tail read"] },
+    { key: "only", label: "show only", of: (it) => [it.conflict ? "conflicts" : "", approved(it) ? "approved" : "", byModel(it) && !approved(it) ? "decided by the model" : "",
+        runProblem(it) ? "a run problem" : "", inViewOf(it, it.outliers).some((n) => n > 0) ? "odd values in the tail" : ""].filter(Boolean) },
   ];
+  const active = FACETS.filter((x) => f[x.key]);
+  const clearFilters = () => { const n: Record<string, string> = f.order ? { order: f.order } : {}; setF(n); localStorage.setItem("deidlake.filters", JSON.stringify(n)); };
   const passes = (it: Item, skip?: string) => FACETS.every((x) => x.key === skip || !f[x.key] || x.of(it).includes(f[x.key]));
   const ORDERS: Record<string, (a: Item, b: Item) => number> = {
     reason: () => 0,
@@ -213,27 +218,32 @@ export function ReviewPage() {
         </div>
         <div className="pane">
           <div className="tools">
+            <div className="searchrow">
+              <input type="search" placeholder="search columns" value={q} onChange={(e) => setQ(e.target.value)} />
+              <button className={`btn small ${filterOpen || active.length ? "on" : ""}`} onClick={() => setFilterOpen(!filterOpen)}>Filter{active.length ? ` (${active.length})` : ""} {filterOpen ? "▴" : "▾"}</button>
+              <select className="ordersel" value={f.order || ""} onChange={(e) => setFilter("order", e.target.value)} title="the order of the list">
+                <option value="">↕ reason</option><option value="name">↕ name</option><option value="tables">↕ most tables</option><option value="distinct">↕ most distinct</option>
+              </select>
+            </div>
             <div className="seg">{TABS.map(([k, label]) => {
-              const n = items.filter((it) => inTable(it) && passes(it) && (k === "all" || (k === "run" ? !!runProblem(it) : k === "model" ? byModel(it) && !approved(it) : k === "conflict" ? it.conflict : kind(it) === k))).length;
+              const n = items.filter((it) => inTable(it) && passes(it) && (k === "all" || (k === "done" ? kind(it) === "done" || kind(it) === "ok" : kind(it) === k))).length;
               return <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{label} {n}</button>;
             })}</div>
-            <div className="facets">
+            {filterOpen && <div className="filterpanel">
               {FACETS.map((x) => {
                 const counts: Record<string, number> = {};
                 for (const it of items) if (inTable(it) && passes(it, x.key) && (it.column === column || inTab(it))) for (const v of x.of(it)) counts[v] = (counts[v] || 0) + 1;
-                return <select key={x.key} className={f[x.key] ? "on" : ""} value={f[x.key] || ""} onChange={(e) => setFilter(x.key, e.target.value)} title={`filter: ${x.label}`}>
-                  <option value="">{x.label}: all</option>
-                  {Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([v, n]) => <option key={v} value={v}>{x.label}: {v} ({n})</option>)}
-                  {f[x.key] && !(f[x.key] in counts) && <option value={f[x.key]}>{x.label}: {f[x.key]} (0)</option>}
-                </select>;
+                const vals = Object.entries(counts).sort((p, q2) => q2[1] - p[1]);
+                if (!vals.length) return null;
+                return <div key={x.key} className="facet"><span className="flabel">{x.label}</span>
+                  <span className="fvals">{vals.map(([v, n]) => <button key={v} className={`fval ${f[x.key] === v ? "on" : ""}`}
+                    onClick={() => setFilter(x.key, f[x.key] === v ? "" : v)}>{v} <span className="muted">{n}</span></button>)}</span></div>;
               })}
-              <select value={f.order || ""} onChange={(e) => setFilter("order", e.target.value)} title="the order of the list">
-                <option value="">order: by reason</option><option value="name">order: by name</option>
-                <option value="tables">order: most tables first</option><option value="distinct">order: most distinct values first</option>
-              </select>
-              {FACETS.some((x) => f[x.key]) && <a className="small" onClick={() => { const n: Record<string, string> = f.order ? { order: f.order } : {}; setF(n); localStorage.setItem("deidlake.filters", JSON.stringify(n)); }}>clear filters</a>}
-            </div>
-            <input type="search" placeholder="search columns" value={q} onChange={(e) => setQ(e.target.value)} />
+            </div>}
+            {active.length > 0 && <div className="chosenbar">
+              {active.map((x) => <span key={x.key} className="chip chosen">{x.label}: {f[x.key]}<button title="remove" onClick={() => setFilter(x.key, "")}>×</button></span>)}
+              <a className="small" onClick={clearFilters}>clear</a>
+            </div>}
           </div>
           {bulk.length > 0 && tab !== "todo" && tab !== "ok" || picks.size ? (
             <button className={`bulk ${picks.size ? "picking" : ""}`} onClick={() => confirm(`Approve ${bulk.length} column(s) in ${where}? They are final then.`) && approve(bulk).then(() => setPicks(new Set()))}>
