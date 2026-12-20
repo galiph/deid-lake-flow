@@ -101,19 +101,23 @@ def install(cfg: dict, running_jobs: list) -> dict:
     lock = APP_DIR / "requirements.lock.txt"
     uv = shutil.which("uv") or next((str(p) for p in [Path.home() / ".local/bin/uv"] if p.exists()), None)
     index = f"https://pypi.johnsnowlabs.com/{secret}"
+    con = ["-c", str(lock)] if lock.exists() else []
     if uv:
-        cmd = [uv, "pip", "install", *uv_system_tls(uv), "--python", sys.executable, *(["-c", str(lock)] if lock.exists() else []), *pkgs]
-        env = {**os.environ, "UV_EXTRA_INDEX_URL": index}
+        # two steps: uv stops at an index that answers 403 (the licence index does for packages it does not hold, such
+        # as spark-nlp), so the public packages come from PyPI alone, then spark-nlp-jsl from the licence index alone
+        # (--no-deps: what it needs, spark-nlp and pyspark, is there by then)
+        base = [uv, "pip", "install", *uv_system_tls(uv), "--python", sys.executable]
+        steps = [("spark-nlp and pyspark from PyPI", [*base, *con, f"spark-nlp=={pub}", PYSPARK], {}),
+                 ("spark-nlp-jsl from the licence index", [*base, "--no-deps", "--index-url", index, f"spark-nlp-jsl=={jsl}"], {})]
     else:
-        cmd = [sys.executable, "-m", "pip", "install", "--extra-index-url", index, *(["-c", str(lock)] if lock.exists() else []), *pkgs]
-        env = dict(os.environ)
+        steps = [("all from PyPI and the licence index", [sys.executable, "-m", "pip", "install", "--extra-index-url", index, *con, *pkgs], {})]
     log = _log_path(cfg["_home"])
     log.parent.mkdir(parents=True, exist_ok=True)
-    threading.Thread(target=_run, args=(cmd, env, log, secret, pkgs), daemon=True).start()
+    threading.Thread(target=_run, args=(steps, log, secret, pkgs), daemon=True).start()
     return {"started": True, "packages": pkgs}
 
 
-def _run(cmd: list[str], env: dict, log: Path, secret: str, pkgs: list[str]) -> None:
+def _run(steps: list[tuple[str, list[str], dict]], log: Path, secret: str, pkgs: list[str]) -> None:
     ok = False
     with log.open("w", encoding="utf-8", errors="replace") as f:
         def w(line: str) -> None:
@@ -121,12 +125,19 @@ def _run(cmd: list[str], env: dict, log: Path, secret: str, pkgs: list[str]) -> 
             f.flush()
         w(f"{time.strftime('%Y-%m-%d %H:%M:%S')} install into {sys.executable}: {', '.join(pkgs)}")
         try:
-            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-                                 env={**env, "NO_COLOR": "1", "PYTHONIOENCODING": "utf-8"}, cwd=APP_DIR)
-            for line in p.stdout:                                # type: ignore[union-attr]
-                w(line)
-            ok = p.wait() == 0
-            w(f"{time.strftime('%Y-%m-%d %H:%M:%S')} " + ("done" if ok else f"failed (exit {p.returncode})"))
+            for what, cmd, extra in steps:
+                w(f"== {what}")
+                p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                                     env={**os.environ, **extra, "NO_COLOR": "1", "PYTHONIOENCODING": "utf-8"}, cwd=APP_DIR)
+                for line in p.stdout:                            # type: ignore[union-attr]
+                    w(line)
+                ok = p.wait() == 0
+                if not ok:
+                    w(f"{time.strftime('%Y-%m-%d %H:%M:%S')} failed (exit {p.returncode})" +
+                      ("; a 403 here means the licence's SECRET is not accepted for this version" if "licence" in what else ""))
+                    break
+            if ok:
+                w(f"{time.strftime('%Y-%m-%d %H:%M:%S')} done")
         except Exception as e:                                   # noqa: BLE001
             w(f"failed: {type(e).__name__}: {e}")
     _state.update(running=False, ended=time.time(), ok=ok)

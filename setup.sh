@@ -53,8 +53,10 @@ else
       exit 1
     fi
     echo "spark-nlp $PUB, spark-nlp-jsl $JSL, ${PYSPARK:-pyspark==3.5.*}"
-    UV_EXTRA_INDEX_URL="https://pypi.johnsnowlabs.com/$S" uv pip install ${TLS[@]+"${TLS[@]}"} --python "$PY" -c requirements.lock.txt \
-      "spark-nlp==$PUB" "spark-nlp-jsl==$JSL" "${PYSPARK:-pyspark==3.5.*}" 2>&1 | sed "s|$S|***|g"
+    # two steps: uv stops at an index that answers 403 (the licence index does for spark-nlp, which it does not hold)
+    uv pip install ${TLS[@]+"${TLS[@]}"} --python "$PY" -c requirements.lock.txt "spark-nlp==$PUB" "${PYSPARK:-pyspark==3.5.*}"
+    uv pip install ${TLS[@]+"${TLS[@]}"} --python "$PY" --no-deps --index-url "https://pypi.johnsnowlabs.com/$S" \
+      "spark-nlp-jsl==$JSL" 2>&1 | sed "s|$S|***|g"
   fi
 fi
 
