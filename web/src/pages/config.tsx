@@ -89,11 +89,6 @@ export function ConfigPage() {
       </div>
       <h3 className="sect">Spark NLP and deid <span className="muted small">the licence and Spark NLP: the text check (PHI Guard) while exploring, then the deid; the date shift: the deid only</span></h3>
       <div className="cfgstack">
-        <Panel fold title="Spark NLP for Healthcare licence" right={cfg.license.present ? <span className="ok">✓ present</span> : <span className="muted small">not yet</span>}>
-          <p className="small muted">The licence JSON from John Snow Labs. Stored in {cfg.license.path} (mode 600); never shown again.
-            {cfg.license.keys.length > 0 && <> Keys: {cfg.license.keys.join(", ")}.</>}</p>
-          <input type="file" accept=".json,application/json" onChange={async (e) => { const f = e.target.files?.[0]; if (f) ok(api.saveLicense(await f.text()), "licence saved"); e.target.value = ""; }} />
-        </Panel>
         <SparkNlpPanel />
         <Panel fold title="Date shift" right={cfg.shift.present ? <span className="ok">✓ saved</span> : <span className="muted small">not yet</span>}>
           <p className="small muted">The shift of dates (days) and times (seconds) deid uses, saved once in {cfg.shift.path}; never shown. A different shift is refused unless "replace": tables made with two shifts do not match.</p>
@@ -129,7 +124,7 @@ function MachineCheck() {
 
 /** Spark NLP for Healthcare: what is installed, what the licence asks for, and an Install button (the same as ./setup.sh) */
 function SparkNlpPanel() {
-  const { cfg, jobs, reloadJobs } = useApp();
+  const { cfg, jobs, reloadJobs, reloadCfg, toast } = useApp();
   const [openJob, setOpenJob] = useState<string | null>(null);
   const tests = (jobs || []).filter((j) => j.step === "spark_test");
   const testing = tests.some((j) => j.status === "running");
@@ -142,13 +137,19 @@ function SparkNlpPanel() {
   const want: Record<string, string | null | undefined> = { "spark-nlp": s.licence.public_version, "spark-nlp-jsl": s.licence.jsl_version, pyspark: s.pyspark_spec };
   const start = () => api.sparknlpInstall().then(load).catch((e) => setErr(e.message));
   return (
-    <Panel fold open={s.install.running || testing} title="Spark NLP for Healthcare" right={s.install.running ? <span className="warn">installing…</span> : s.ready ? <span className="ok">✓ installed</span> : <span className="muted small">not yet</span>}>
+    <Panel fold open={s.install.running || testing} title="Spark NLP for Healthcare" right={s.install.running ? <span className="warn">installing…</span> : s.ready ? <span className="ok">✓ installed</span> : !s.licence.present ? <span className="muted small">no licence yet</span> : <span className="muted small">licence ✓, not installed</span>}>
+      <h4 className="subhead first">Licence {cfg?.license.present ? <span className="ok small">✓ present</span> : <span className="muted small">not yet</span>}</h4>
+      <p className="small muted">The licence JSON from John Snow Labs. Stored in {cfg?.license.path} (mode 600); never shown again.
+        {cfg && cfg.license.keys.length > 0 && <> Keys: {cfg.license.keys.join(", ")}.</>} A new file replaces it.</p>
+      <input type="file" accept=".json,application/json" onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = "";
+        if (f) api.saveLicense(await f.text()).then(() => { toast("licence saved", "ok"); reloadCfg(); load(); }).catch((x) => toast(x.message, "err")); }} />
+      <h4 className="subhead">Install</h4>
       <p className="small muted">Installs the versions the licence names into the app's Python ({s.python}), the same as <code>./setup.sh</code>. The licence's secret is used for the download only and cut out of the log. The next job uses it; no restart.</p>
       <table className="grid small"><thead><tr><th>package</th><th>installed</th><th>the licence asks</th></tr></thead><tbody>
         {Object.keys(want).map((k) => <tr key={k}><td>{k}</td><td className="mono">{s.installed[k] || <span className="muted">missing</span>}</td><td className="mono">{want[k] || <span className="muted">–</span>}</td></tr>)}
         <tr><td>java</td><td className="mono" colSpan={2}>{s.java || <span className="warn">missing: Spark needs Java (8, 11 or 17)</span>}</td></tr>
       </tbody></table>
-      {!s.licence.present && <div className="weaknote">Upload the licence first (the panel on the left).</div>}
+      {!s.licence.present && <div className="weaknote">Upload the licence first (above).</div>}
       {s.licence.error && <div className="weaknote">The licence: {s.licence.error}</div>}
       <div className="rowbtns">
         <button className="btn primary" disabled={!s.licence.present || s.install.running} onClick={start}>{s.install.running ? "installing…" : s.ready ? "Install again" : "Install"}</button>
