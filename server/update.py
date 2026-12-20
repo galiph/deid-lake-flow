@@ -73,7 +73,8 @@ def _packages(changed: list[str]) -> str:
         return "packages: unchanged"
     lock = APP_DIR / ("requirements.lock.txt" if (APP_DIR / "requirements.lock.txt").exists() else "requirements.txt")
     uv = shutil.which("uv") or next((str(p) for p in [Path.home() / ".local/bin/uv"] if p.exists()), None)
-    cmd = [uv, "pip", "install", "--python", sys.executable, "-r", str(lock)] if uv else \
+    from .sparknlp import uv_system_tls
+    cmd = [uv, "pip", "install", *uv_system_tls(uv), "--python", sys.executable, "-r", str(lock)] if uv else \
           [sys.executable, "-m", "pip", "install", "-r", str(lock)]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=900, cwd=APP_DIR)
     if r.returncode != 0:

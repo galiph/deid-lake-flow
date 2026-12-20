@@ -21,13 +21,21 @@ if ! command -v uv >/dev/null 2>&1; then
   exit 1
 fi
 
+# trust the machine's certificate store too (a company proxy's certificate is there, not in uv's own list); the
+# flag's name depends on the uv version
+TLS=()
+H="$(uv pip install --help 2>/dev/null || true)"
+if grep -q -- "--tls-ca-store" <<<"$H"; then TLS=(--tls-ca-store system)
+elif grep -q -- "--system-certs" <<<"$H"; then TLS=(--system-certs)
+elif grep -q -- "--native-tls" <<<"$H"; then TLS=(--native-tls); fi
+
 echo "== Python 3.10 and .venv"
 uv python install 3.10
 [ -x .venv/bin/python ] || uv venv --python 3.10 .venv
 PY=.venv/bin/python
 
 echo "== the app's packages"
-uv pip install --python "$PY" -r requirements.lock.txt
+uv pip install ${TLS[@]+"${TLS[@]}"} --python "$PY" -r requirements.lock.txt
 
 echo "== Spark NLP for Healthcare"
 if [ "${1:-}" = "--no-spark" ]; then
@@ -45,7 +53,7 @@ else
       exit 1
     fi
     echo "spark-nlp $PUB, spark-nlp-jsl $JSL, ${PYSPARK:-pyspark==3.5.*}"
-    UV_EXTRA_INDEX_URL="https://pypi.johnsnowlabs.com/$S" uv pip install --python "$PY" -c requirements.lock.txt \
+    UV_EXTRA_INDEX_URL="https://pypi.johnsnowlabs.com/$S" uv pip install ${TLS[@]+"${TLS[@]}"} --python "$PY" -c requirements.lock.txt \
       "spark-nlp==$PUB" "spark-nlp-jsl==$JSL" "${PYSPARK:-pyspark==3.5.*}" 2>&1 | sed "s|$S|***|g"
   fi
 fi

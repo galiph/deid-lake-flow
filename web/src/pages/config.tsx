@@ -38,7 +38,7 @@ export function ConfigPage() {
   };
   const ok = (p: Promise<any>, m: string) => p.then(() => { toast(m, "ok"); reloadCfg(); }).catch((e) => toast(e.message, "err"));
   return (
-    <div className="page">
+    <div className="page narrow">
       <div className="rhead"><h2>Config</h2><span className="muted">{cfg.path}</span></div>
       <div className="cfgstack">
         <Panel fold open={!cfg.source.ready} title="Database" right={cfg.source.ready ? <span className="ok">✓ {cfg.source.kind}</span> : <span className="warn">{cfg.source.kind}: not set up</span>}>

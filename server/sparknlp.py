@@ -53,6 +53,19 @@ def _licence(path: Path) -> dict:
             "has_secret": bool(d.get("SECRET"))}
 
 
+def uv_system_tls(uv: str) -> list[str]:
+    """the flag that makes uv trust the machine's certificate store (a company proxy's own certificate is there, not in
+    uv's built-in list); its name changed between uv versions, so it is read from uv's help"""
+    try:
+        h = subprocess.run([uv, "pip", "install", "--help"], capture_output=True, text=True, timeout=30).stdout
+    except Exception:                                            # noqa: BLE001
+        return []
+    for flag, args in (("--tls-ca-store", ["--tls-ca-store", "system"]), ("--system-certs", ["--system-certs"]), ("--native-tls", ["--native-tls"])):
+        if flag in h:
+            return args
+    return []
+
+
 def _log_path(home: str) -> Path:
     return Path(home) / "logs" / "sparknlp-install.log"
 
@@ -89,7 +102,7 @@ def install(cfg: dict, running_jobs: list) -> dict:
     uv = shutil.which("uv") or next((str(p) for p in [Path.home() / ".local/bin/uv"] if p.exists()), None)
     index = f"https://pypi.johnsnowlabs.com/{secret}"
     if uv:
-        cmd = [uv, "pip", "install", "--python", sys.executable, *(["-c", str(lock)] if lock.exists() else []), *pkgs]
+        cmd = [uv, "pip", "install", *uv_system_tls(uv), "--python", sys.executable, *(["-c", str(lock)] if lock.exists() else []), *pkgs]
         env = {**os.environ, "UV_EXTRA_INDEX_URL": index}
     else:
         cmd = [sys.executable, "-m", "pip", "install", "--extra-index-url", index, *(["-c", str(lock)] if lock.exists() else []), *pkgs]
