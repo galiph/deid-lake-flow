@@ -258,3 +258,6 @@ pre.logbox { max-height: 320px; margin: 6px 0 0; }
 .page.narrow { max-width: 980px; margin-left: auto; margin-right: auto; width: 100%; }
 .subhead { margin: 14px 0 4px; font-size: 13px; }
 .subhead.first { margin-top: 0; }
+.facets { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.facets select { font-size: 11.5px; padding: 2px 4px; max-width: 220px; }
+.facets select.on { border-color: var(--blue); color: var(--blue); }
