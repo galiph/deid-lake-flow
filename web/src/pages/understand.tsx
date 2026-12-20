@@ -69,6 +69,7 @@ export function UnderstandPage() {
       <Survey d={d} busy={!!job("survey")} start={() => start("survey")} toast={toast} reload={reload} />
       {d.survey && <Steps d={d} job={job} start={start} />}
 
+      {g && d.made && <Roots g={g} act={act} />}
       {g && <div className="stack">
         <div>
           <Panel title="Relations" right={<div className="seg">{(["accepted", "check", "misleading", "audit", "all"] as Filter[]).map((f) =>
@@ -135,9 +136,9 @@ function TablesPanel({ g, d, open, setOpen, act }: { g: NonNullable<Understand["
   );
 }
 
-// the patient and visit roots: shown again in the later step that chooses them (after Classify)
+// the patient and visit roots: Classify reads them (a column that points to the patient or visit key is an identifier)
 export function Roots({ g, act }: { g: NonNullable<Understand["graph"]>; act: (b: Record<string, any>) => void }) {
-  return <Panel title="Roots" right={<span className="muted small">what the deid and the patient tree start from</span>}>
+  return <Panel title="Roots" right={<span className="muted small">the patient and visit keys: Classify and the patient tree start from them</span>}>
     {(["patient", "visit"] as const).map((which) => {
       const r = g.roots[which];
       return <div key={which} className="root">
