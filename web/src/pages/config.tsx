@@ -40,8 +40,8 @@ export function ConfigPage() {
   return (
     <div className="page">
       <div className="rhead"><h2>Config</h2><span className="muted">{cfg.path}</span></div>
-      <div className="cards">
-        <Panel title="Database" right={cfg.source.ready ? <span className="ok">✓ {cfg.source.kind}</span> : <span className="warn">{cfg.source.kind}: not set up</span>}>
+      <div className="cfgstack">
+        <Panel fold open={!cfg.source.ready} title="Database" right={cfg.source.ready ? <span className="ok">✓ {cfg.source.kind}</span> : <span className="warn">{cfg.source.kind}: not set up</span>}>
           <p className="small muted">The database to understand and deidentify. Choose one; its settings are written to secrets/ (mode 600) and never shown again.</p>
           {!open ? <>
             <div className="dbsum"><b>{KINDS.find((k) => k.kind === cfg.source.kind)?.label}</b>{" "}
@@ -78,7 +78,7 @@ export function ConfigPage() {
         <ProfileSettings />
         <RelationsSettings />
         <MachineCheck />
-        <Panel title="Paths">
+        <Panel fold title="Paths">
           <table className="grid small"><tbody>
             {cfg.check.map((c) => <tr key={c.name}><td>{c.name}</td><td className="mono">{c.value}</td><td>{c.exists === false ? <span className="warn">missing</span> : c.exists ? "✓" : <span className="muted">made when needed</span>}</td></tr>)}
             <tr><td>python</td><td className="mono">{cfg.python}</td><td /></tr>
@@ -87,14 +87,14 @@ export function ConfigPage() {
         </Panel>
       </div>
       <h3 className="sect">Spark NLP and deid <span className="muted small">the licence and Spark NLP: the text check (PHI Guard) while exploring, then the deid; the date shift: the deid only</span></h3>
-      <div className="cards">
-        <Panel title="Spark NLP for Healthcare licence" right={cfg.license.present ? <span className="ok">✓ present</span> : <span className="muted small">not yet</span>}>
+      <div className="cfgstack">
+        <Panel fold title="Spark NLP for Healthcare licence" right={cfg.license.present ? <span className="ok">✓ present</span> : <span className="muted small">not yet</span>}>
           <p className="small muted">The licence JSON from John Snow Labs. Stored in {cfg.license.path} (mode 600); never shown again.
             {cfg.license.keys.length > 0 && <> Keys: {cfg.license.keys.join(", ")}.</>}</p>
           <input type="file" accept=".json,application/json" onChange={async (e) => { const f = e.target.files?.[0]; if (f) ok(api.saveLicense(await f.text()), "licence saved"); e.target.value = ""; }} />
         </Panel>
         <SparkNlpPanel />
-        <Panel title="Date shift" right={cfg.shift.present ? <span className="ok">✓ saved</span> : <span className="muted small">not yet</span>}>
+        <Panel fold title="Date shift" right={cfg.shift.present ? <span className="ok">✓ saved</span> : <span className="muted small">not yet</span>}>
           <p className="small muted">The shift of dates (days) and times (seconds) deid uses, saved once in {cfg.shift.path}; never shown. A different shift is refused unless "replace": tables made with two shifts do not match.</p>
           <div className="form">
             <label className="field"><span>days</span><input value={shift.days} onChange={(e) => setShift({ ...shift, days: e.target.value })} /></label>
@@ -104,7 +104,8 @@ export function ConfigPage() {
           <button className="btn primary" onClick={() => ok(api.saveShift(+shift.days, +shift.seconds, shift.replace).then(() => setShift({ days: "", seconds: "", replace: false })), "date shift saved")}>Save</button>
         </Panel>
       </div>
-      <Panel title="config.yaml" right={<button className="btn primary" onClick={() => ok(api.saveConfig(raw), "config.yaml saved")}>Save</button>}>
+      <Panel fold title="config.yaml">
+        <div className="rowbtns"><button className="btn primary" onClick={() => ok(api.saveConfig(raw), "config.yaml saved")}>Save</button></div>
         <textarea className="mono raw" rows={24} value={raw} onChange={(e) => setRaw(e.target.value)} spellCheck={false} />
       </Panel>
     </div>
@@ -118,7 +119,7 @@ function MachineCheck() {
   const run = () => { setBusy(true); api.doctor().then(setOut).catch((e) => setOut(String(e.message || e))).finally(() => setBusy(false)); };
   const last = out?.trim().split("\n").pop() || "";
   return (
-    <Panel title="Machine check" right={<button className="btn" disabled={busy} onClick={run}>{busy ? "checking…" : out ? "Check again" : "Check"}</button>}>
+    <Panel fold open={!!out || busy} title="Machine check" right={<button className="btn" disabled={busy} onClick={run}>{busy ? "checking…" : out ? "Check again" : "Check"}</button>}>
       <p className="small muted">The same check as <code>python -m deidlake.doctor</code> in a terminal: the Python packages, Java, the app home. Nothing is changed.</p>
       {out && <><div className={last === "ready" ? "oknote" : "weaknote"}>{last}</div><pre className="log logbox">{out}</pre></>}
     </Panel>
@@ -133,11 +134,11 @@ function SparkNlpPanel() {
   const load = () => api.sparknlp().then((d) => { setS(d); setErr(""); }).catch((e) => setErr(e.message));
   useEffect(() => { load(); }, [cfg?.license.present]);
   useEffect(() => { if (!s?.install.running) return; const t = setInterval(load, 2000); return () => clearInterval(t); }, [s?.install.running]);
-  if (!s) return <Panel title="Spark NLP for Healthcare">{err ? <div className="weaknote">{err}</div> : <div className="muted small">loading…</div>}</Panel>;
+  if (!s) return <Panel fold title="Spark NLP for Healthcare">{err ? <div className="weaknote">{err}</div> : <div className="muted small">loading…</div>}</Panel>;
   const want: Record<string, string | null | undefined> = { "spark-nlp": s.licence.public_version, "spark-nlp-jsl": s.licence.jsl_version, pyspark: s.pyspark_spec };
   const start = () => api.sparknlpInstall().then(load).catch((e) => setErr(e.message));
   return (
-    <Panel title="Spark NLP for Healthcare" right={s.install.running ? <span className="warn">installing…</span> : s.ready ? <span className="ok">✓ installed</span> : <span className="muted small">not yet</span>}>
+    <Panel fold open={s.install.running} title="Spark NLP for Healthcare" right={s.install.running ? <span className="warn">installing…</span> : s.ready ? <span className="ok">✓ installed</span> : <span className="muted small">not yet</span>}>
       <p className="small muted">Installs the versions the licence names into the app's Python ({s.python}), the same as <code>./setup.sh</code>. The licence's secret is used for the download only and cut out of the log. The next job uses it; no restart.</p>
       <table className="grid small"><thead><tr><th>package</th><th>installed</th><th>the licence asks</th></tr></thead><tbody>
         {Object.keys(want).map((k) => <tr key={k}><td>{k}</td><td className="mono">{s.installed[k] || <span className="muted">missing</span>}</td><td className="mono">{want[k] || <span className="muted">–</span>}</td></tr>)}
@@ -166,7 +167,7 @@ function RelationsSettings() {
   const save = () => api.setUnderstand({ max_pairs: n }).then(() => { toast(`Find relations: ${n.toLocaleString()} value tests a run`, "ok"); reloadCfg(); })
     .catch((e) => toast(e.message, "err"));
   return (
-    <Panel title="Find relations" right={<span className="muted small">now {cur.toLocaleString()} tests a run</span>}>
+    <Panel fold title="Find relations" right={<span className="muted small">now {cur.toLocaleString()} tests a run</span>}>
       <div className="rowbtns wrap">
         <span className="small muted">value tests a run</span>
         <input value={v} onChange={(e) => setV(e.target.value)} style={{ width: 120 }} />
@@ -197,7 +198,7 @@ function ProfileSettings() {
   const save = () => api.setProfile({ sample_rows: n }).then(() => { toast(n ? `Profile: tables over ${n.toLocaleString()} rows are sampled` : "Profile: every row counted", "ok"); reloadCfg(); })
     .catch((e) => toast(e.message, "err"));
   return (
-    <Panel title="Profile" right={<span className="muted small">now {cur ? `${cur.toLocaleString()} rows` : "no sampling"}</span>}>
+    <Panel fold title="Profile" right={<span className="muted small">now {cur ? `${cur.toLocaleString()} rows` : "no sampling"}</span>}>
       <div className="rowbtns wrap">
         <span className="small muted">sample rows</span>
         <input value={v} onChange={(e) => setV(e.target.value)} style={{ width: 120 }} />

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Job } from "../api";
 import { HUE, dur, useApp } from "../util";
 
@@ -37,6 +37,17 @@ export function JobLine({ j, open, onOpen }: { j: Job; open?: boolean; onOpen?: 
   );
 }
 
-export function Panel({ title, right, children }: { title: ReactNode; right?: ReactNode; children: ReactNode }) {
-  return <section className="panel"><header><h3>{title}</h3><span className="grow" />{right}</header><div className="body">{children}</div></section>;
+/** a box with a title; with fold it opens and closes by a click on its header (closed at first unless open; open
+ *  turning true later opens it too, e.g. when a button in the header has something to show) */
+export function Panel({ title, right, children, fold, open }: { title: ReactNode; right?: ReactNode; children: ReactNode; fold?: boolean; open?: boolean }) {
+  const [shown, setShown] = useState(!fold || !!open);
+  useEffect(() => { if (open) setShown(true); }, [open]);
+  if (!fold) return <section className="panel"><header><h3>{title}</h3><span className="grow" />{right}</header><div className="body">{children}</div></section>;
+  return (
+    <section className={`panel fold${shown ? " open" : ""}`}>
+      <header onClick={() => setShown(!shown)}><span className="chev">{shown ? "▾" : "▸"}</span><h3>{title}</h3><span className="grow" />
+        <span onClick={(e) => e.stopPropagation()}>{right}</span></header>
+      {shown && <div className="body">{children}</div>}
+    </section>
+  );
 }

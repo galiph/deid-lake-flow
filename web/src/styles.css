@@ -251,3 +251,7 @@ table.grid th.n { text-align: right; }
   font: italic 600 11px/16px Georgia, serif; padding: 0; margin-left: 8px; cursor: help; }
 .infobtn:hover, .infobtn.on { color: var(--text); border-color: var(--muted); }
 pre.logbox { max-height: 320px; margin: 6px 0 0; }
+.cfgstack { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.panel.fold > header { cursor: pointer; user-select: none; }
+.panel.fold:not(.open) > header { border-bottom: 0; }
+.panel.fold > header .chev { color: var(--muted); width: 12px; }

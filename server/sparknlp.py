@@ -63,7 +63,7 @@ def status(cfg: dict) -> dict:
     want = {"spark-nlp": lic.get("public_version"), "spark-nlp-jsl": lic.get("jsl_version")}
     matches = all(installed[k] and (not v or installed[k] == v) for k, v in want.items()) and bool(installed["pyspark"])
     log = _log_path(cfg["_home"])
-    tail = log.read_text(errors="replace").splitlines()[-60:] if log.exists() else []
+    tail = log.read_text(encoding="utf-8", errors="replace").splitlines()[-60:] if log.exists() else []
     return {"python": sys.executable, "installed": installed, "java": _java(), "licence": lic, "ready": matches,
             "pyspark_spec": PYSPARK, "install": {k: _state[k] for k in ("running", "started", "ended", "ok")}, "log": tail}
 
@@ -102,17 +102,18 @@ def install(cfg: dict, running_jobs: list) -> dict:
 
 def _run(cmd: list[str], env: dict, log: Path, secret: str, pkgs: list[str]) -> None:
     ok = False
-    with log.open("w") as f:
+    with log.open("w", encoding="utf-8", errors="replace") as f:
         def w(line: str) -> None:
             f.write(line.replace(secret, "***").rstrip("\n") + "\n")
             f.flush()
         w(f"{time.strftime('%Y-%m-%d %H:%M:%S')} install into {sys.executable}: {', '.join(pkgs)}")
         try:
-            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, cwd=APP_DIR)
+            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                                 env={**env, "NO_COLOR": "1", "PYTHONIOENCODING": "utf-8"}, cwd=APP_DIR)
             for line in p.stdout:                                # type: ignore[union-attr]
                 w(line)
             ok = p.wait() == 0
             w(f"{time.strftime('%Y-%m-%d %H:%M:%S')} " + ("done" if ok else f"failed (exit {p.returncode})"))
         except Exception as e:                                   # noqa: BLE001
-            w(f"failed: {e}")
+            w(f"failed: {type(e).__name__}: {e}")
     _state.update(running=False, ended=time.time(), ok=ok)
