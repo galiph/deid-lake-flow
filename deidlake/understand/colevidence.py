@@ -2,11 +2,11 @@
 
     patient   it points to the patient root's key, or it is that key: an identifier of a patient (PHI)
     visit     the same for the visit root: an identifier of a visit (PHI)
-    lookup    it points to a code list (a table of role lookup): a code, not PHI
+    lookup    it points to a code list (role lookup, or a table that points nowhere with at most CODE_ROWS keys): a code
     staff     a relation that says who made or changed the row (CREATED_BY_USER -> a user table): a staff column,
               which a person confirms
     person    it points to a table about people that is not the patient root (staff, contacts, guarantors): a person decides
-    key       it points to the key of another table, or it is a key others point to: the identifier of a row
+    key       it points to the key of another table, or it is a key others point to: only said in the reason
 
 The relations in use are the ones graph.accepted takes (confirmed, or the best parent with enough confidence; audit ones
 too here). The roots are the ones a person chose on the Understand page, else its suggestion. Names only, no values.
@@ -15,6 +15,20 @@ from __future__ import annotations
 
 from . import graph, store
 from . import relations as R
+
+
+CODE_ROWS = 1000      # a table pointed to, pointing nowhere, with at most this many distinct keys: a code list
+
+
+def _code_table(p: dict, r: dict) -> bool:
+    """the parent is a code list: the Understand page says lookup, or it points nowhere and has few keys"""
+    if p.get("role") == "lookup":
+        return True
+    return not p.get("out") and 0 < (r.get("parent_distinct") or 0) <= CODE_ROWS
+
+
+def _code_why(p: dict, r: dict) -> str:
+    return "role lookup" if p.get("role") == "lookup" else f"{r.get('parent_distinct')} keys, points nowhere"
 
 
 def _is_root(root: dict, col: tuple) -> bool:
@@ -51,19 +65,19 @@ def for_classify(cfg: dict) -> dict:
             kind, why = "patient", f"points to the patient key {name(parent)}"
         elif _is_root(roots["visit"], parent):
             kind, why = "visit", f"points to the visit key {name(parent)}"
-        elif p.get("role") == "lookup":
-            kind, why = "lookup", f"points to {name(parent)}, a code list"
         elif len(p.get("person") or []) >= 2:
             kind, why = "person", f"points to {name(parent)}, a table about people that is not the patient root"
+        elif _code_table(p, r):
+            kind, why = "lookup", f"points to {name(parent)}, a code list ({_code_why(p, r)})"
         else:
             kind, why = "key", f"points to the key {name(parent)}"
-        out[child] = {"kind": kind, "why": why}
+        out[child] = {"kind": kind, "why": why, "hint": r.get("hint") or 0}
     # the keys others point to: the patient and visit keys, and keys of tables that are not code lists
     for w in ("patient", "visit"):
         t, c = roots[w].get("table"), roots[w].get("column")
         if t and c:
             db, schema, table = t.split(".", 2)
-            out[(db, schema, table, c)] = {"kind": w, "why": f"the {w} key (the root of the relations)"}
+            out[(db, schema, table, c)] = {"kind": w, "why": f"the {w} key (the root of the relations)", "hint": 3}
     for r in rels:
         parent = tuple(r["parent"])
         p = info.get(store.tkey(*parent[:3])) or {}

@@ -36,3 +36,22 @@ def test_strong_evidence_stays():
     for d in (masked, phone, name_rule):
         assert classify.by_relation(d, ev("lookup")) == d
     assert classify.by_relation(UNKNOWN, None) == UNKNOWN
+
+
+CODE = ("", 0.85, "auto", "value", "12 short codes")
+
+
+def test_a_code_stays_a_code():
+    assert classify.by_relation(CODE, ev("key"))[:3] == ("", 0.85, "auto")
+    assert classify.by_relation(CODE, ev("staff")) == CODE
+    assert classify.by_relation(CODE, ev("person")) == CODE
+
+
+def test_a_code_inside_the_patient_key_needs_the_name():
+    assert classify.by_relation(CODE, ev("patient"))[:3] == ("id", 0.5, "review")
+    assert classify.by_relation(CODE, dict(ev("patient"), hint=2))[:3] == ("id", 0.95, "auto")
+
+
+def test_another_tables_key_only_adds_to_the_reason():
+    out = classify.by_relation(NEAR_UNIQUE, ev("key"))
+    assert out[:4] == NEAR_UNIQUE[:4] and "points to MY_TABLE.KEY" in out[4]

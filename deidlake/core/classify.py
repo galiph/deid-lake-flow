@@ -435,8 +435,12 @@ def _comments(work_dir):
             for c in pq.read_table(path).to_pylist()}
 
 
-# what the relations say decides a column only when the column's own evidence is weak: no proposal, or "id" from the
-# name or from "numbers, almost unique"; a mask, a value kind (dates, phones, ...) or a name rule other than id stay
+# What the relations say decides a column only when the column's own evidence is weak: no proposal, or "id" from the
+# name or from "numbers, almost unique". A mask, a value kind (dates, phones, ...) or a name rule other than id stay.
+# A code ("none" from the values: few distinct values, short codes) stays a code unless the column points to the
+# patient or visit key and its name says so too: small numbers are found inside a patient key by chance.
+# A link to the key of any other table changes nothing: that is a row of something, a code or an identifier, a person
+# decides (the reason says where it points).
 WEAK_SOURCES = ("unknown", "value", "name", "conflict")
 
 
@@ -446,14 +450,28 @@ def by_relation(decision, ev):
     if not ev or source not in WEAK_SOURCES or proposed not in ("", "id"):
         return decision
     kind, why = ev["kind"], ev["why"]
+    code = proposed == "" and source != "unknown"            # the values said: a code, a flag, a measure
     if kind in ("patient", "visit"):
+        if code and not ev.get("hint"):
+            return "id", 0.5, "review", "relation", f"{why}, but the values looked like a code ({reason}) and the name does not say so"
         return "id", 0.95, "auto", "relation", why
     if kind == "lookup":
         return "", 0.85, "auto", "relation", why + ": a code, not PHI"
     if kind == "key":
-        return "id", 0.85, "auto", "relation", why + ": an identifier of a row"
-    # staff, person: a person decides; the proposal stays an identifier
+        return proposed, conf, status, source, f"{reason}; {why}"
+    if code:                                                 # staff, person: a code stays a code
+        return decision
     return "id", 0.5, "review", "relation", why + (": a staff column?" if kind == "staff" else ": whose identifier?")
+
+
+def _relation_counts(rows, evidence):
+    """{kind: {before -> after}} of the columns the relations speak about"""
+    out = defaultdict(Counter)
+    for r in rows:
+        ev = evidence.get((r["database"], r["schema"], r["table"], r["column"]))
+        if ev:
+            out[ev["kind"]][f"{r.get('_before') or 'none'} -> {(r['proposed'] or 'none')}/{r['status']}"] += 1
+    return {k: dict(v.most_common(4)) for k, v in sorted(out.items(), key=lambda kv: -sum(kv[1].values()))}
 
 
 def classify(work_dir=WORK_DIR, databases=None, schemas=None, relation_evidence=None):
@@ -489,11 +507,13 @@ def classify(work_dir=WORK_DIR, databases=None, schemas=None, relation_evidence=
             tails[key] = _read_tail(work_dir, r)
         tail = tails[key].get(r["column"])
         comment = comments.get(key + (r["column"],), "")
-        proposed, conf, status, source, reason = by_relation(decide(r, comment, tail), (relation_evidence or {}).get(key + (r["column"],)))
+        first = decide(r, comment, tail)
+        proposed, conf, status, source, reason = by_relation(first, (relation_evidence or {}).get(key + (r["column"],)))
         rows.append({**{k: r[k] for k in FIELDS[:6]}, "distinct": r.get("distinct"),
                      "null_pct": round(100 * (1 - r["non_null"] / r["scanned"]), 1) if r["scanned"] and r["non_null"] is not None else None,
                      "proposed": proposed, "confidence": conf, "status": status,
-                     "source": source, "reason": reason, "comment": comment, "evidence": evidence(r, tail)})
+                     "source": source, "reason": reason, "comment": comment, "evidence": evidence(r, tail),
+                     "_before": f"{first[0] or 'none'}/{first[2]}"})
     _consistency(rows)
     rows += _empty_tables(work_dir, rows, comments, databases, keep)    # after the consistency check: they have no values to compare
 
@@ -502,7 +522,7 @@ def classify(work_dir=WORK_DIR, databases=None, schemas=None, relation_evidence=
     path = os.path.join(out, "mapping_review.csv")
     before = _previous(path)
     with open(path, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=FIELDS)
+        w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
 
@@ -515,6 +535,7 @@ def classify(work_dir=WORK_DIR, databases=None, schemas=None, relation_evidence=
     if relation_evidence is not None:
         by_rel = [r for r in rows if r["source"] == "relation"]
         print(f"decided by the relations: {len(by_rel)} columns", dict(Counter(f"{r['proposed'] or 'none'}/{r['status']}" for r in by_rel).most_common()))
+        print("relations, by kind (before -> now):", _relation_counts(rows, relation_evidence))
     print("what the profile saw:", dict(Counter(r["evidence"] for r in rows).most_common()),
           "(masked / empty: the decision rests on the name; look again on the real data)")
     if LEARNED:    # counts only: the stand-ins themselves are not printed
