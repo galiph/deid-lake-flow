@@ -27,7 +27,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / "deidlake" / "core"
-MODULES = ["connection", "discover", "profiler", "rules", "classify", "review", "unload", "deid", "lake", "handoff",
+# classify is not synced any more: this repo owns it (masking.py, the new evidence); a sync must not overwrite it
+MODULES = ["connection", "discover", "profiler", "rules", "review", "unload", "deid", "lake", "handoff",
            "evaluate", "suggest"]
 
 # (module, regex, replacement, flags); every one must match at least once

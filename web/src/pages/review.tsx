@@ -10,7 +10,7 @@ import { HUE, num, useApp } from "../util";
 const QUICK: [string, string][] = [["ok", "o"], ["none", "n"], ["id", "i"], ["masked", "m"], ["name", "a"], ["timestamp", "t"], ["phone", "h"], ["free_text", "f"]];
 const TABS: [string, string][] = [["todo", "To decide"], ["done", "Decided"], ["model", "By model"], ["auto", "Automatic"], ["ok", "Approved"], ["conflict", "Conflicts"], ["run", "Run problem"], ["all", "All"]];
 const FROM: Record<string, string> = { approval: "approved", decision: "your decision", table: "this table only", gold: "hand-made map", model: "model", rules: "rules" };
-const EVIDENCE: Record<string, string> = { values: "values seen", masked: "masked (*****, all 0, one date)", empty: "no values", "": "not known", unknown: "not profiled" };
+const EVIDENCE: Record<string, string> = { values: "values seen", masked: "masked in this copy", partly: "partly masked", empty: "no values", "": "not known", unknown: "not profiled" };
 const ISSUE: Record<string, string> = {
   related: "Related columns (the same key in other tables) have another entity.",
   approval: "Some tables keep an approval with another entity than your decision; the approval wins. Keep the approvals, or use your decision.",

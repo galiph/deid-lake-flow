@@ -1,5 +1,5 @@
-# Copied from the original flat tool by tools/sync_core.py (patched there): edit the original and sync,
-# or note the change in tools/sync_core.py, so that a later sync keeps it.
+# Copied from the original flat tool by tools/sync_core.py, then changed here (this repo owns it now): masking.py
+# finds how this copy hides values (patterns, its own stand-ins, tokens; partly masked columns). Do not sync over it.
 """
 Propose a deid entity for every profiled column. Run profile() first.
 
@@ -28,6 +28,7 @@ from collections import Counter, defaultdict
 import pyarrow.parquet as pq
 
 from discover import WORK_DIR, selector
+import masking
 from rules import comment_hint, is_body_site, is_unit_name, name_rule
 
 MIN_SHARE = 0.95       # share of the non-null values that must match a pattern
@@ -47,7 +48,8 @@ WEAK = ("phone", "zip")    # patterns that plain numbers also match: only used t
 FIELDS = ["database", "schema", "table", "column", "data_type", "scanned", "null_pct", "distinct",
           "proposed", "confidence", "status", "source", "reason", "comment", "evidence"]
 # what the profile saw of a column: "values", "masked" (every value hidden: ***** , or one stand-in
-# value in every row, see one_value), "empty" (no value at all), or "unknown" (the profile query failed).
+# value in every row, see one_value, or any way masking.py knows), "partly" (some of the values hidden),
+# "empty" (no value at all), or "unknown" (the profile query failed).
 # A copy of the data that is not the real one can hide or leave out values: a decision on a masked or
 # empty column rests on the name only. Many nulls or empty strings are not a sign of hiding.
 MASK = re.compile(r"\s*([*#]{2,}|[xX]{3,}|\*+ ?[A-Za-z ]+ ?\*+|\[?(masked|redacted|removed|hidden)\]?)\s*", re.I)
@@ -102,17 +104,29 @@ def one_value(r):
     return None
 
 
-def evidence(r):
-    """What the profile saw of the column: "values", "masked", "empty" or "unknown" (see MASK, one_value)."""
+LEARNED = {}    # this copy's own stand-ins (masking.learn), set by classify() from every profile in scope
+
+
+def masked_how(r, tail=None):
+    """(state, share, why) of masking.column, with one_value and the old MASK pattern as before"""
+    if one_value(r) is not None:
+        return "masked", 1.0, ""
+    state, share, why = masking.column(r, tail, LEARNED)
+    if state is None:
+        old = sum(n for v, n in json.loads(r.get("top") or "[]") if v is not None and MASK.fullmatch(str(v)))
+        if r["non_null"] and old >= MASK_SHARE * r["non_null"]:
+            return "masked", 1.0, ""
+    return state, share, why
+
+
+def evidence(r, tail=None):
+    """What the profile saw of the column: "values", "masked", "partly", "empty" or "unknown" (see masked_how)."""
     if r.get("non_null") is None:
         return "unknown"
     r = _without_empty(r)
     if not r["non_null"]:
         return "empty"
-    if one_value(r) is not None:
-        return "masked"
-    masked = sum(n for v, n in json.loads(r.get("top") or "[]") if v is not None and MASK.fullmatch(str(v)))
-    return "masked" if masked >= MASK_SHARE * r["non_null"] else "values"
+    return masked_how(r, tail)[0] or "values"
 
 
 def _without_empty(r):
@@ -173,16 +187,22 @@ def value_evidence(r):
     return None, ""
 
 
-def decide(r, comment=""):
-    """One profile row (and its column comment) -> (proposed, confidence, status, source, reason)."""
+def decide(r, comment="", tail=None):
+    """One profile row (and its column comment, its tail values) -> (proposed, confidence, status, source, reason)."""
     if r.get("non_null") is None:    # the profile query of this column failed: a person decides
         name, _ = name_rule(r["column"])
         return name, 0.3, "review", "unknown", "could not be profiled (the query failed)"
-    if evidence(r) == "masked":    # hidden on purpose in this copy, so PHI; the values cannot tell which entity
+    ev = evidence(r, tail)
+    if ev == "partly":    # some values hidden, some not: PHI in some rows at least; a person looks at the rest
+        name, why_name = name_rule(r["column"])
+        _, share, why = masked_how(_without_empty(r), tail)
+        return (name or "masked"), 0.5, "review", "masked", (f"{why_name}; " if name else "") + why + ": PHI in those rows; choose the entity"
+    if ev == "masked":    # hidden on purpose in this copy, so PHI; the values cannot tell which entity
         name, why_name = name_rule(r["column"])
         stand_in, dtype = one_value(r), r.get("data_type") or ""
-        hidden = ("every value is masked in this copy of the data (hidden on purpose, so PHI)" if stand_in is None
-                  else f"every value is {stand_in} in this copy of the data (a stand-in for the real value, so PHI)")
+        how = masked_how(_without_empty(r), tail)[2]
+        hidden = ((how + " (hidden on purpose, so PHI)" if how else "every value is masked in this copy of the data (hidden on purpose, so PHI)")
+                  if stand_in is None else f"every value is {stand_in} in this copy of the data (a stand-in for the real value, so PHI)")
         if name:
             return name, 0.8, "auto", "masked", f"{why_name}; {hidden}"
         if stand_in is not None and (dtype == "DATE" or dtype.startswith("TIMESTAMP")):    # the real dates are to be shifted
@@ -318,6 +338,17 @@ def _empty_tables(work_dir, rows, comments, databases, keep):
     return out
 
 
+def _read_tail(work_dir, r):
+    """{column: [[value, count], ...]} of a table's least frequent values (deidlake/understand/rare.py), or {}"""
+    safe = lambda name: re.sub(r"[^A-Za-z0-9_.$-]", "_", name)
+    path = os.path.join(work_dir, "tail", safe(r["database"]), safe(r["schema"]), safe(r["table"]) + ".json")
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
 def _comments(work_dir):
     """{(database, schema, table, column): comment} from the catalog; empty if there is none."""
     path = os.path.join(work_dir, "catalog", "columns.parquet")
@@ -333,7 +364,9 @@ def classify(work_dir=WORK_DIR, databases=None, schemas=None):
     schemas is a list of schema names or {schema: [tables]}, as in discover().
     Returns the rows (list of dicts). Prints counts only, no names and no values.
     """
+    global LEARNED
     rows, comments, keep = [], _comments(work_dir), selector(schemas)
+    profiled = []
     recounts = {}    # columns counted again on the whole table (review.recount()): their numbers replace the sample's
     for path in glob.glob(os.path.join(work_dir, "recount", "*", "*", "*.json")):
         with open(path) as f:
@@ -347,12 +380,21 @@ def classify(work_dir=WORK_DIR, databases=None, schemas=None):
             s = recounts.get((r["database"], r["schema"], r["table"], r["column"]))
             if s:
                 r.update({k: v for k, v in s.items() if k not in ("key", "rows")}, scanned=s.get("rows") or r["scanned"])
-            comment = comments.get((r["database"], r["schema"], r["table"], r["column"]), "")
-            proposed, conf, status, source, reason = decide(r, comment)
-            rows.append({**{k: r[k] for k in FIELDS[:6]}, "distinct": r.get("distinct"),
-                         "null_pct": round(100 * (1 - r["non_null"] / r["scanned"]), 1) if r["scanned"] and r["non_null"] is not None else None,
-                         "proposed": proposed, "confidence": conf, "status": status,
-                         "source": source, "reason": reason, "comment": comment, "evidence": evidence(r)})
+            profiled.append(r)
+    # this copy's own stand-ins, from every profile in scope: a value that fills PHI-named columns in several tables
+    LEARNED = masking.learn([r for r in profiled if r.get("non_null") is not None], lambda c: name_rule(c)[0])
+    tails = {}
+    for r in profiled:
+        key = (r["database"], r["schema"], r["table"])
+        if key not in tails:
+            tails[key] = _read_tail(work_dir, r)
+        tail = tails[key].get(r["column"])
+        comment = comments.get(key + (r["column"],), "")
+        proposed, conf, status, source, reason = decide(r, comment, tail)
+        rows.append({**{k: r[k] for k in FIELDS[:6]}, "distinct": r.get("distinct"),
+                     "null_pct": round(100 * (1 - r["non_null"] / r["scanned"]), 1) if r["scanned"] and r["non_null"] is not None else None,
+                     "proposed": proposed, "confidence": conf, "status": status,
+                     "source": source, "reason": reason, "comment": comment, "evidence": evidence(r, tail)})
     _consistency(rows)
     rows += _empty_tables(work_dir, rows, comments, databases, keep)    # after the consistency check: they have no values to compare
 
@@ -372,5 +414,8 @@ def classify(work_dir=WORK_DIR, databases=None, schemas=None):
     print("review, by source :", dict(Counter(r["source"] for r in review).most_common()))
     print("what the profile saw:", dict(Counter(r["evidence"] for r in rows).most_common()),
           "(masked / empty: the decision rests on the name; look again on the real data)")
+    if LEARNED:    # counts only: the stand-ins themselves are not printed
+        print(f"stand-ins of this copy: {len(LEARNED)} value(s) that fill PHI-named columns in several tables, "
+              f"{sum(v['columns'] for v in LEARNED.values())} columns in all")
     print(f"-> {path}")
     return rows

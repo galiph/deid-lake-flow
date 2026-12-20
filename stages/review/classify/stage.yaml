@@ -4,6 +4,7 @@ order: 10
 fields:
   - {key: scope, label: "tables (none ticked = the whole scope)", type: scope, default: ""}
 blurb: >
-  A proposed deid entity for every profiled column: name rules, value evidence and consistency across tables (no
-  language model). Clear columns are "auto", the rest go to review. Writes work/mapping/mapping_review.csv (names and
+  A proposed deid entity for every profiled column: how this copy masks values (any mask: *****, XXX-XX-1234, [NAME],
+  REDACTED, its own stand-in value, hashes; partly masked columns go to review), name rules, value evidence and
+  consistency across tables (no language model). Clear columns are "auto", the rest go to review. Writes work/mapping/mapping_review.csv (names and
   numbers only) and adds every column name to decide to decisions.csv.
