@@ -478,6 +478,7 @@ def classify(work_dir=WORK_DIR, databases=None, schemas=None):
     out = os.path.join(work_dir, "mapping")
     os.makedirs(out, exist_ok=True)
     path = os.path.join(out, "mapping_review.csv")
+    before = _previous(path)
     with open(path, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=FIELDS)
         w.writeheader()
@@ -494,5 +495,28 @@ def classify(work_dir=WORK_DIR, databases=None, schemas=None):
     if LEARNED:    # counts only: the stand-ins themselves are not printed
         print(f"stand-ins of this copy: {len(LEARNED)} value(s) that fill PHI-named columns in several tables, "
               f"{sum(v['columns'] for v in LEARNED.values())} columns in all")
+    if before is not None:
+        print(_compare(before, rows))
     print(f"-> {path}")
     return rows
+
+
+def _previous(path):
+    """{(database, schema, table, column): (proposed, status)} of the last run, or None"""
+    if not os.path.exists(path):
+        return None
+    with open(path, newline="") as f:
+        return {(r["database"], r["schema"], r["table"], r["column"]): (r["proposed"], r["status"]) for r in csv.DictReader(f)}
+
+
+def _compare(before, rows):
+    """one line of counts: what changed since the last run (no names, no values)"""
+    now = {(r["database"], r["schema"], r["table"], r["column"]): (r["proposed"], r["status"]) for r in rows}
+    both = now.keys() & before.keys()
+    proposal = sum(now[k][0] != before[k][0] for k in both)
+    to_auto = sum(before[k][1] == "review" and now[k][1] == "auto" for k in both)
+    to_review = sum(before[k][1] == "auto" and now[k][1] == "review" for k in both)
+    moves = Counter(f"{before[k][0] or 'none'}->{now[k][0] or 'none'}" for k in both if now[k][0] != before[k][0])
+    line = (f"since the last run: {proposal} proposals changed, {to_auto} review -> auto, {to_review} auto -> review, "
+            f"{len(now.keys() - before.keys())} new columns, {len(before.keys() - now.keys())} gone")
+    return line + (f"; changes: {dict(moves.most_common(8))}" if moves else "")
