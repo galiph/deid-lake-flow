@@ -8,7 +8,8 @@ import { useApp } from "../util";
 
 type Chosen = Record<string, string[]>;      // "DB.SCHEMA" -> [] (the whole schema) or the tables ticked
 
-/** the scope's schemas and tables to tick; nothing ticked = the whole scope (the value is then "") */
+/** the scope's schemas and tables to tick; nothing ticked = the whole scope (the value is then "").
+ *  A search box filters schemas and tables, the choice shows on top as chips with a × each, the list scrolls in a box. */
 function ScopeChooser({ v, set }: { v: any; set: (v: any) => void }) {
   const [d, setD] = useState<Awaited<ReturnType<typeof api.scopeTables>> | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -19,6 +20,7 @@ function ScopeChooser({ v, set }: { v: any; set: (v: any) => void }) {
   const n = Object.keys(picked).length;
   if (!d) return <div className="muted small">loading the scope…</div>;
   if (!d.schemas.length) return <div className="muted small">No scope saved: the job works on everything. Choose the scope on the <a href="#/understand">Understand</a> page.</div>;
+  const tablesOf = (s: string) => (d.schemas.find((x) => x.schema === s)?.tables || []).map((t) => t.table);
   const toggleSchema = (s: string) => { const p = { ...picked }; if (s in p) delete p[s]; else p[s] = []; put(p); };
   const toggleTable = (s: string, t: string, all: string[]) => {
     const p = { ...picked };
@@ -27,31 +29,50 @@ function ScopeChooser({ v, set }: { v: any; set: (v: any) => void }) {
     if (!next.length) delete p[s]; else p[s] = next.length === all.length ? [] : next.sort();
     put(p);
   };
+  const Q = q.trim().toUpperCase();
+  // a schema shows when its name matches (all its tables) or one of its tables matches (only those, opened)
+  const rows = d.schemas.map(({ schema, tables }) => {
+    const byName = !Q || schema.toUpperCase().includes(Q);
+    const hits = Q ? tables.filter((t) => t.table.toUpperCase().includes(Q)) : [];
+    return { schema, tables: byName ? tables : hits, show: byName || hits.length > 0, forced: !byName && hits.length > 0 };
+  }).filter((r) => r.show);
+  const chips: { key: string; label: string; drop: () => void }[] = [];
+  for (const [s, ts] of Object.entries(picked)) {
+    if (!ts.length) chips.push({ key: s, label: `${s} · all ${tablesOf(s).length || ""} tables`.replace("  ", " "), drop: () => toggleSchema(s) });
+    else if (ts.length > 6) chips.push({ key: s, label: `${s} · ${ts.length} tables`, drop: () => toggleSchema(s) });
+    else for (const t of ts) chips.push({ key: `${s}.${t}`, label: `${s}.${t}`, drop: () => toggleTable(s, t, tablesOf(s)) });
+  }
   return (
     <div className="picker">
-      <div className="small muted">{n ? `${n} of ${d.schemas.length} schemas chosen` : `nothing ticked: the whole scope (${d.schemas.length} schemas)`}
-        {n > 0 && <> · <a onClick={() => put({})}>clear</a></>}</div>
-      {d.schemas.map(({ schema, tables }) => {
-        const all = tables.map((t) => t.table);
-        const mine = schema in picked ? (picked[schema].length ? picked[schema] : all) : [];
-        const state = !mine.length ? "" : mine.length === all.length || !all.length ? "all" : "some";
-        const shown = tables.filter((t) => !q || t.table.toUpperCase().includes(q.toUpperCase()));
-        return (
-          <div key={schema} className="pickschema">
-            <div className="pickrow">
-              <input type="checkbox" checked={state === "all"} ref={(e) => { if (e) e.indeterminate = state === "some"; }} onChange={() => toggleSchema(schema)} />
-              <a onClick={() => setOpen(open === schema ? null : schema)}>{open === schema ? "▾" : "▸"} {schema}</a>
-              <span className="muted small">{all.length ? `${state === "some" ? `${mine.length} of ` : ""}${all.length} tables` : d.discovered ? "no tables found" : "tables known after Discover"}</span>
+      <div className="chosenbar">
+        {chips.length ? chips.map((c) => <span key={c.key} className="chip chosen">{c.label}<button title="remove" onClick={c.drop}>×</button></span>)
+          : <span className="muted small">nothing chosen: the whole scope ({d.schemas.length} schemas) runs</span>}
+        {n > 0 && <a className="small" onClick={() => put({})}>clear all</a>}
+      </div>
+      <input className="pickfind" placeholder={`find a schema or table (${d.schemas.length} schemas)`} value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="scrollbox pickbox">
+        {!rows.length && <div className="muted small" style={{ padding: 8 }}>nothing matches “{q}”</div>}
+        {rows.map(({ schema, tables, forced }) => {
+          const all = tablesOf(schema);
+          const mine = schema in picked ? (picked[schema].length ? picked[schema] : all) : [];
+          const state = !mine.length ? "" : mine.length === all.length || !all.length ? "all" : "some";
+          const isOpen = forced || open === schema;
+          return (
+            <div key={schema} className="pickschema">
+              <div className="pickrow">
+                <input type="checkbox" checked={state === "all"} ref={(e) => { if (e) e.indeterminate = state === "some"; }} onChange={() => toggleSchema(schema)} />
+                <a onClick={() => setOpen(open === schema ? null : schema)}>{isOpen ? "▾" : "▸"} {schema}</a>
+                <span className="muted small">{all.length ? `${state === "some" ? `${mine.length} of ` : ""}${all.length} tables${forced ? ` · ${tables.length} match` : ""}` : d.discovered ? "no tables found" : "tables known after Discover"}</span>
+              </div>
+              {isOpen && tables.length > 0 && <div className="picktables">
+                {tables.map((t) => (
+                  <label key={t.table} className="pickrow small"><input type="checkbox" checked={mine.includes(t.table)} onChange={() => toggleTable(schema, t.table, all)} />
+                    {t.table}<span className="muted">{t.rows == null ? "" : `${t.rows.toLocaleString()} rows`}</span></label>))}
+              </div>}
             </div>
-            {open === schema && all.length > 0 && <div className="picktables">
-              {all.length > 15 && <input className="small" placeholder="find a table" value={q} onChange={(e) => setQ(e.target.value)} />}
-              <div className="scrollbox">{shown.map((t) => (
-                <label key={t.table} className="pickrow small"><input type="checkbox" checked={mine.includes(t.table)} onChange={() => toggleTable(schema, t.table, all)} />
-                  {t.table}<span className="muted">{t.rows == null ? "" : `${t.rows.toLocaleString()} rows`}</span></label>))}</div>
-            </div>}
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
     </div>
   );
 }

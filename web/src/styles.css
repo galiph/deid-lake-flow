@@ -196,6 +196,12 @@ td.ellip { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-sp
 .pickrow .muted { margin-left: auto; }
 .picktables { margin: 4px 0 6px 24px; display: flex; flex-direction: column; gap: 4px; }
 .picktables .scrollbox { max-height: 260px; padding: 4px 8px; }
+.pickbox { max-height: 360px; padding: 4px 8px; }
+.pickfind { width: 100%; max-width: 420px; }
+.chosenbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-height: 22px; }
+.chip.chosen { display: inline-flex; align-items: center; gap: 4px; }
+.chip.chosen button { border: 0; background: none; color: inherit; cursor: pointer; padding: 0 0 0 2px; font-size: 13px; line-height: 1; opacity: .7; }
+.chip.chosen button:hover { opacity: 1; }
 .tbar .stack { display: flex; height: 100%; }
 .tbar .stack i { flex: none; }
 .pk.head { background: var(--blue); } .pk.tail { background: var(--amber); } .pk.longest { background: var(--green); }
