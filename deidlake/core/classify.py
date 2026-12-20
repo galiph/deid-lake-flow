@@ -435,10 +435,32 @@ def _comments(work_dir):
             for c in pq.read_table(path).to_pylist()}
 
 
-def classify(work_dir=WORK_DIR, databases=None, schemas=None):
+# what the relations say decides a column only when the column's own evidence is weak: no proposal, or "id" from the
+# name or from "numbers, almost unique"; a mask, a value kind (dates, phones, ...) or a name rule other than id stay
+WEAK_SOURCES = ("unknown", "value", "name", "conflict")
+
+
+def by_relation(decision, ev):
+    """(proposed, confidence, status, source, reason) after what the relations say (colevidence.for_classify)"""
+    proposed, conf, status, source, reason = decision
+    if not ev or source not in WEAK_SOURCES or proposed not in ("", "id"):
+        return decision
+    kind, why = ev["kind"], ev["why"]
+    if kind in ("patient", "visit"):
+        return "id", 0.95, "auto", "relation", why
+    if kind == "lookup":
+        return "", 0.85, "auto", "relation", why + ": a code, not PHI"
+    if kind == "key":
+        return "id", 0.85, "auto", "relation", why + ": an identifier of a row"
+    # staff, person: a person decides; the proposal stays an identifier
+    return "id", 0.5, "review", "relation", why + (": a staff column?" if kind == "staff" else ": whose identifier?")
+
+
+def classify(work_dir=WORK_DIR, databases=None, schemas=None, relation_evidence=None):
     """
     Classify every profiled column that matches the filters and write the review file.
     schemas is a list of schema names or {schema: [tables]}, as in discover().
+    relation_evidence: {(database, schema, table, column): {"kind", "why"}} from deidlake/understand/colevidence.py.
     Returns the rows (list of dicts). Prints counts only, no names and no values.
     """
     global LEARNED
@@ -467,7 +489,7 @@ def classify(work_dir=WORK_DIR, databases=None, schemas=None):
             tails[key] = _read_tail(work_dir, r)
         tail = tails[key].get(r["column"])
         comment = comments.get(key + (r["column"],), "")
-        proposed, conf, status, source, reason = decide(r, comment, tail)
+        proposed, conf, status, source, reason = by_relation(decide(r, comment, tail), (relation_evidence or {}).get(key + (r["column"],)))
         rows.append({**{k: r[k] for k in FIELDS[:6]}, "distinct": r.get("distinct"),
                      "null_pct": round(100 * (1 - r["non_null"] / r["scanned"]), 1) if r["scanned"] and r["non_null"] is not None else None,
                      "proposed": proposed, "confidence": conf, "status": status,
@@ -490,6 +512,9 @@ def classify(work_dir=WORK_DIR, databases=None, schemas=None):
           f"({len({r['column'] for r in review})} distinct column names)")
     print("auto, by entity   :", dict(Counter(r["proposed"] or "none" for r in rows if r["status"] == "auto").most_common()))
     print("review, by source :", dict(Counter(r["source"] for r in review).most_common()))
+    if relation_evidence is not None:
+        by_rel = [r for r in rows if r["source"] == "relation"]
+        print(f"decided by the relations: {len(by_rel)} columns", dict(Counter(f"{r['proposed'] or 'none'}/{r['status']}" for r in by_rel).most_common()))
     print("what the profile saw:", dict(Counter(r["evidence"] for r in rows).most_common()),
           "(masked / empty: the decision rests on the name; look again on the real data)")
     if LEARNED:    # counts only: the stand-ins themselves are not printed
