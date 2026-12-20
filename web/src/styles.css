@@ -256,3 +256,4 @@ pre.logbox { max-height: 320px; margin: 6px 0 0; }
 .panel.fold:not(.open) > header { border-bottom: 0; }
 .panel.fold > header .chev { color: var(--muted); width: 12px; }
 .page.narrow { max-width: 980px; margin-left: auto; margin-right: auto; width: 100%; }
+.subhead { margin: 14px 0 4px; font-size: 13px; }

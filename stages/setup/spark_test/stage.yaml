@@ -1,0 +1,11 @@
+label: Test Spark NLP
+icon: "⚙"
+hidden: true                    # started from the Config page, not a step of the flow
+spark: true
+fields:
+  - key: models
+    label: models to download and try (comma separated)
+    default: phi_guard_3m_v0.6_raw
+blurb: >
+  Starts a Spark NLP for Healthcare session with the licence, downloads the models into the app home's models/
+  folder and runs each on two made-up sentences (no data of the database). Run it once after the install.

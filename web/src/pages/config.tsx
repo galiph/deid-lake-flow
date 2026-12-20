@@ -2,7 +2,8 @@
 // to the app home's secrets/ folder and never sent back to the page.
 import { useEffect, useState } from "react";
 import { api, type SparkNlp } from "../api";
-import { Panel } from "../components/ui";
+import { JobLine, Panel } from "../components/ui";
+import { JobView } from "./jobs";
 import { useApp } from "../util";
 
 const CONN = ["ACCOUNT", "USER", "PASSWORD", "ROLE", "WAREHOUSE", "AUTHENTICATOR", "PRIVATE_KEY_FILE"];
@@ -128,7 +129,10 @@ function MachineCheck() {
 
 /** Spark NLP for Healthcare: what is installed, what the licence asks for, and an Install button (the same as ./setup.sh) */
 function SparkNlpPanel() {
-  const { cfg } = useApp();
+  const { cfg, jobs, reloadJobs } = useApp();
+  const [openJob, setOpenJob] = useState<string | null>(null);
+  const tests = (jobs || []).filter((j) => j.step === "spark_test");
+  const testing = tests.some((j) => j.status === "running");
   const [s, setS] = useState<SparkNlp | null>(null);
   const [err, setErr] = useState("");
   const load = () => api.sparknlp().then((d) => { setS(d); setErr(""); }).catch((e) => setErr(e.message));
@@ -138,7 +142,7 @@ function SparkNlpPanel() {
   const want: Record<string, string | null | undefined> = { "spark-nlp": s.licence.public_version, "spark-nlp-jsl": s.licence.jsl_version, pyspark: s.pyspark_spec };
   const start = () => api.sparknlpInstall().then(load).catch((e) => setErr(e.message));
   return (
-    <Panel fold open={s.install.running} title="Spark NLP for Healthcare" right={s.install.running ? <span className="warn">installing…</span> : s.ready ? <span className="ok">✓ installed</span> : <span className="muted small">not yet</span>}>
+    <Panel fold open={s.install.running || testing} title="Spark NLP for Healthcare" right={s.install.running ? <span className="warn">installing…</span> : s.ready ? <span className="ok">✓ installed</span> : <span className="muted small">not yet</span>}>
       <p className="small muted">Installs the versions the licence names into the app's Python ({s.python}), the same as <code>./setup.sh</code>. The licence's secret is used for the download only and cut out of the log. The next job uses it; no restart.</p>
       <table className="grid small"><thead><tr><th>package</th><th>installed</th><th>the licence asks</th></tr></thead><tbody>
         {Object.keys(want).map((k) => <tr key={k}><td>{k}</td><td className="mono">{s.installed[k] || <span className="muted">missing</span>}</td><td className="mono">{want[k] || <span className="muted">–</span>}</td></tr>)}
@@ -152,6 +156,18 @@ function SparkNlpPanel() {
       </div>
       {err && <div className="weaknote">{err}</div>}
       {s.log.length > 0 && <pre className="log logbox">{s.log.join("\n")}</pre>}
+      <h4 className="subhead">Test</h4>
+      <p className="small muted">Starts Spark NLP for Healthcare with the licence, downloads the PHI Guard model into the app home's models/ folder
+        and runs it on two made-up sentences (nothing of the database). The first run downloads the jars and the model: a few minutes.</p>
+      <div className="rowbtns">
+        <button className="btn primary" disabled={!s.ready || testing} title={s.ready ? "" : "install first"}
+          onClick={() => api.start("spark_test", {}).then((j) => { reloadJobs(); setOpenJob(j.name); }).catch((e) => setErr(e.message))}>
+          {testing ? "testing…" : "Test Spark and download the model"}</button>
+      </div>
+      {tests.slice(0, 3).map((j) => <div key={j.name}>
+        <JobLine j={j} open={openJob === j.name} onOpen={() => setOpenJob(openJob === j.name ? null : j.name)} />
+        {openJob === j.name && <JobView name={j.name} inline />}
+      </div>)}
     </Panel>
   );
 }
