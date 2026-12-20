@@ -20,9 +20,10 @@ def row(column, top, non_null=None, distinct=None, table="MY_TABLE", dtype="TEXT
 
 
 def test_patterns():
-    for v in ["*****", "XXX-XX-1234", "[NAME]", "<<PATIENT>>", "REDACTED", "Name Redacted", "J*** D**", "****1234"]:
+    for v in ["*****", "XXX-XX-1234", "[NAME]", "<<PATIENT>>", "[Patient Name]", "{DOB}", "REDACTED", "Name Redacted", "J*** D**", "****1234"]:
         assert masking.pattern(v), v
-    for v in ["XL", "X", "N/A", "ICU", "<None>", "(blank)", "Private", "Confidential", "PRIVATE ROOM", "2024-01-01"]:
+    for v in ["XL", "X", "N/A", "ICU", "<None>", "(blank)", "Private", "Confidential", "PRIVATE ROOM", "2024-01-01",
+              "[Required]", "<Select>", "[Click to edit]", "(optional)"]:
         assert masking.pattern(v) is None, v
 
 
@@ -73,3 +74,10 @@ def test_a_real_constant_is_not_a_stand_in():
     # every row of one state: STATE is MA in two tables; one kind of PHI only, so a real value
     rows = [row("STATE", [["MA", 50]], table="MY_TABLE"), row("STATE", [["MA", 80]], table="OTHER_TABLE")]
     assert masking.learn(rows, lambda c: name_rule(c)[0]) == {}
+
+
+def test_labels_in_brackets_are_not_partly_masked():
+    # a tooltip column: a few labels, some of them name a field in brackets
+    classify.LEARNED = {}
+    r = row("FIELD_TOOLTIP", [["[Patient Name]", 300], ["[Required]", 200], ["Click to edit", 300]])
+    assert classify.evidence(r) == "values"

@@ -111,7 +111,7 @@ def masked_how(r, tail=None):
     """(state, share, why) of masking.column, with one_value and the old MASK pattern as before"""
     if one_value(r) is not None:
         return "masked", 1.0, ""
-    state, share, why = masking.column(r, tail, LEARNED)
+    state, share, why = masking.column(r, tail, LEARNED, phi_named=bool(name_rule(r["column"])[0]))
     if state is None:
         old = sum(n for v, n in json.loads(r.get("top") or "[]") if v is not None and MASK.fullmatch(str(v)))
         if r["non_null"] and old >= MASK_SHARE * r["non_null"]:

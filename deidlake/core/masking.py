@@ -23,8 +23,10 @@ MASK_CHARS = "*X#•●█?"
 # confidential note type)
 MASK_WORDS = {"MASKED", "REDACTED", "REMOVED", "HIDDEN", "WITHHELD", "SUPPRESSED", "DEIDENTIFIED", "DE-IDENTIFIED", "ANONYMIZED", "ANONYMISED", "PSEUDONYMIZED", "SCRUBBED",
               "PHI", "PII", "NOT DISCLOSED", "UNDISCLOSED", "BLINDED", "OBFUSCATED", "ENCRYPTED"}
-BLANKS = {"NONE", "BLANK", "EMPTY", "NULL", "NA", "N A", "UNKNOWN", "OTHER", "ALL", "NOT SET", "NOT APPLICABLE", "NO VALUE",
-          "MISSING", "DEFAULT", "SELECT", "ANY"}
+PLACEHOLDER_WORDS = {"NAME", "FIRSTNAME", "LASTNAME", "FULLNAME", "PATIENT", "PERSON", "DATE", "DOB", "BIRTHDATE", "BIRTH", "MRN",
+                     "SSN", "ADDRESS", "STREET", "CITY", "ZIP", "ZIPCODE", "POSTAL", "PHONE", "FAX", "EMAIL", "ACCOUNT", "PROVIDER",
+                     "PHYSICIAN", "DOCTOR", "HOSPITAL", "AGE", "CONTACT", "URL", "IP", "PHI", "PII", "REDACTED", "MASKED", "REMOVED",
+                     "HIDDEN", "DEIDENTIFIED", "ID", "IDENTIFIER", "MEMBER", "GUARANTOR", "SUBSCRIBER"}
 STRONG_WORDS = {"MASKED", "REDACTED", "REMOVED", "WITHHELD", "SUPPRESSED", "DEIDENTIFIED", "DE-IDENTIFIED", "ANONYMIZED",
                 "ANONYMISED", "PSEUDONYMIZED", "SCRUBBED", "OBFUSCATED"}
 FLAGS = {"0", "1", "Y", "N", "YES", "NO", "TRUE", "FALSE", "T", "F", "UNKNOWN", "UNK", "N/A", "NA", "NONE", "NULL", "-", ""}
@@ -48,7 +50,10 @@ def pattern(value):
             return None
         return "stars"
     words = re.sub(r"[^A-Z\- ]", " ", up).split()
-    if _BRACKET.match(v) and not re.search(r"\d", v) and " ".join(words) not in BLANKS:    # <None>, (blank) are values
+    # [NAME], <PATIENT NAME>, {DOB}: the brackets name what was taken out. Other text in brackets is a value ([Required],
+    # <Select>, (blank) in a tooltip or a code column)
+    inner = re.sub(r"[^A-Z]", " ", up).split()
+    if _BRACKET.match(v) and not re.search(r"\d", v) and 0 < len(inner) <= 3 and set(inner) & PLACEHOLDER_WORDS:
         return "placeholder"
     # a mask word alone (REDACTED, CONFIDENTIAL), or a strong one with a word or two (NAME REDACTED, DATA REMOVED);
     # PRIVATE ROOM or CONFIDENTIAL NOTE TYPE stay values
@@ -116,7 +121,10 @@ def _token(r):
     return len(lengths) == 1 and lengths.pop() in HASH_LENGTHS and all(_HEX.match(v.strip()) for v, _ in top)
 
 
-def column(r, tail=None, learned=None):
+LOW_CARD = 50          # a column with this few distinct values is a list (codes, labels, tooltips)
+
+
+def column(r, tail=None, learned=None, phi_named=True):
     """
     What hides the values of one profiled column: (state, share, why), state "masked", "partly" or None.
     share is the share of the non-null values that are hidden (from the head counts; the tail adds the rare ones).
@@ -147,5 +155,8 @@ def column(r, tail=None, learned=None):
     if share >= FULL:
         return "masked", share, f"every value is hidden in this copy: {how}"
     if share >= PARTLY:
+        listy = (r.get("distinct") or 0) <= LOW_CARD and not phi_named
+        if listy and set(kinds) <= {"placeholder", "word"}:    # [Patient Name] in a list of labels: a label, not a mask
+            return None, share, ""
         return "partly", share, f"{share:.0%} of the values are hidden in this copy ({how}), the rest are not"
     return None, share, ""
