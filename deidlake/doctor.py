@@ -56,15 +56,15 @@ def main() -> None:
 
     spark = {m: has(m) for m in ("pyspark", "sparknlp", "sparknlp_jsl")}
     for m, v in spark.items():
-        line(OK if v else LATER, f"{m} {v or 'missing'} (deid only)", "needed for deid only, not to explore: when you get "
-             "there, upload the licence on the Config page, then ./setup.sh again")
+        line(OK if v else LATER, f"{m} {v or 'missing'} (text check and deid)", "for the text check (PHI Guard) and the deid, not "
+             "for the rest: upload the licence on the Config page, then Install there (or ./setup.sh again)")
     java, jv = shutil.which("java"), ""
     if java:
         r = subprocess.run([java, "-version"], capture_output=True, text=True)
         out = (r.stderr or r.stdout or "").splitlines()
         java = java if r.returncode == 0 else None
         jv = out[0] if out and java else ""
-    line(OK if java else LATER, f"java {jv or 'missing'} (Spark, deid only)", "install Java 8, 11 or 17 (sudo apt install openjdk-11-jre-headless)")
+    line(OK if java else LATER, f"java {jv or 'missing'} (Spark: text check and deid)", "install Java 8, 11 or 17 (sudo apt install openjdk-11-jre-headless)")
 
     home = Path(os.environ.get("DEIDLAKE_HOME") or "~/deid-home").expanduser().resolve()
     inside = home == APP_DIR or APP_DIR in home.parents
@@ -96,7 +96,7 @@ def main() -> None:
         from deidlake import config as C
         cfg = C.load(cfg_path)
         print(f"\nconfig {cfg_path}:")
-        for k, when in (("connection", "Config page: Database"), ("license", "deid only, later"), ("shift", "deid only, later")):
+        for k, when in (("connection", "Config page: Database"), ("license", "text check and deid"), ("shift", "deid only, later")):
             print(f"{INFO}{k}: {'set' if Path(cfg[k]).exists() else f'not set yet ({when})'}")
         print(f"{INFO}source: {(cfg.get('source') or {}).get('kind') or 'snowflake'}; scope: {cfg.get('scope') or 'everything the role sees'}")
     else:

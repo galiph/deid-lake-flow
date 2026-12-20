@@ -1,7 +1,7 @@
 // Config: the paths, config.yaml as text, and the secrets (licence, Snowflake settings, date shift), which are written
 // to the app home's secrets/ folder and never sent back to the page.
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { api, type SparkNlp } from "../api";
 import { Panel } from "../components/ui";
 import { useApp } from "../util";
 
@@ -77,6 +77,7 @@ export function ConfigPage() {
         </Panel>
         <ProfileSettings />
         <RelationsSettings />
+        <MachineCheck />
         <Panel title="Paths">
           <table className="grid small"><tbody>
             {cfg.check.map((c) => <tr key={c.name}><td>{c.name}</td><td className="mono">{c.value}</td><td>{c.exists === false ? <span className="warn">missing</span> : c.exists ? "✓" : <span className="muted">made when needed</span>}</td></tr>)}
@@ -85,13 +86,14 @@ export function ConfigPage() {
           <p className="muted small">The app home ({cfg.home}) holds names, counts and values of the real data: keep it on this machine.</p>
         </Panel>
       </div>
-      <h3 className="sect">Later: deid <span className="muted small">not needed to explore the database; set these when the decisions are made and the deid starts</span></h3>
+      <h3 className="sect">Spark NLP and deid <span className="muted small">the licence and Spark NLP: the text check (PHI Guard) while exploring, then the deid; the date shift: the deid only</span></h3>
       <div className="cards">
         <Panel title="Spark NLP for Healthcare licence" right={cfg.license.present ? <span className="ok">✓ present</span> : <span className="muted small">not yet</span>}>
           <p className="small muted">The licence JSON from John Snow Labs. Stored in {cfg.license.path} (mode 600); never shown again.
             {cfg.license.keys.length > 0 && <> Keys: {cfg.license.keys.join(", ")}.</>}</p>
           <input type="file" accept=".json,application/json" onChange={async (e) => { const f = e.target.files?.[0]; if (f) ok(api.saveLicense(await f.text()), "licence saved"); e.target.value = ""; }} />
         </Panel>
+        <SparkNlpPanel />
         <Panel title="Date shift" right={cfg.shift.present ? <span className="ok">✓ saved</span> : <span className="muted small">not yet</span>}>
           <p className="small muted">The shift of dates (days) and times (seconds) deid uses, saved once in {cfg.shift.path}; never shown. A different shift is refused unless "replace": tables made with two shifts do not match.</p>
           <div className="form">
@@ -106,6 +108,50 @@ export function ConfigPage() {
         <textarea className="mono raw" rows={24} value={raw} onChange={(e) => setRaw(e.target.value)} spellCheck={false} />
       </Panel>
     </div>
+  );
+}
+
+/** python -m deidlake.doctor run by the server: what this machine has (packages, Java, paths); no secret in it */
+function MachineCheck() {
+  const [out, setOut] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = () => { setBusy(true); api.doctor().then(setOut).catch((e) => setOut(String(e.message || e))).finally(() => setBusy(false)); };
+  const last = out?.trim().split("\n").pop() || "";
+  return (
+    <Panel title="Machine check" right={<button className="btn" disabled={busy} onClick={run}>{busy ? "checking…" : out ? "Check again" : "Check"}</button>}>
+      <p className="small muted">The same check as <code>python -m deidlake.doctor</code> in a terminal: the Python packages, Java, the app home. Nothing is changed.</p>
+      {out && <><div className={last === "ready" ? "oknote" : "weaknote"}>{last}</div><pre className="log logbox">{out}</pre></>}
+    </Panel>
+  );
+}
+
+/** Spark NLP for Healthcare: what is installed, what the licence asks for, and an Install button (the same as ./setup.sh) */
+function SparkNlpPanel() {
+  const { cfg } = useApp();
+  const [s, setS] = useState<SparkNlp | null>(null);
+  const [err, setErr] = useState("");
+  const load = () => api.sparknlp().then((d) => { setS(d); setErr(""); }).catch((e) => setErr(e.message));
+  useEffect(() => { load(); }, [cfg?.license.present]);
+  useEffect(() => { if (!s?.install.running) return; const t = setInterval(load, 2000); return () => clearInterval(t); }, [s?.install.running]);
+  if (!s) return <Panel title="Spark NLP for Healthcare">{err ? <div className="weaknote">{err}</div> : <div className="muted small">loading…</div>}</Panel>;
+  const want: Record<string, string | null | undefined> = { "spark-nlp": s.licence.public_version, "spark-nlp-jsl": s.licence.jsl_version, pyspark: s.pyspark_spec };
+  const start = () => api.sparknlpInstall().then(load).catch((e) => setErr(e.message));
+  return (
+    <Panel title="Spark NLP for Healthcare" right={s.install.running ? <span className="warn">installing…</span> : s.ready ? <span className="ok">✓ installed</span> : <span className="muted small">not yet</span>}>
+      <p className="small muted">Installs the versions the licence names into the app's Python ({s.python}), the same as <code>./setup.sh</code>. The licence's secret is used for the download only and cut out of the log. The next job uses it; no restart.</p>
+      <table className="grid small"><thead><tr><th>package</th><th>installed</th><th>the licence asks</th></tr></thead><tbody>
+        {Object.keys(want).map((k) => <tr key={k}><td>{k}</td><td className="mono">{s.installed[k] || <span className="muted">missing</span>}</td><td className="mono">{want[k] || <span className="muted">–</span>}</td></tr>)}
+        <tr><td>java</td><td className="mono" colSpan={2}>{s.java || <span className="warn">missing: Spark needs Java (8, 11 or 17)</span>}</td></tr>
+      </tbody></table>
+      {!s.licence.present && <div className="weaknote">Upload the licence first (the panel on the left).</div>}
+      {s.licence.error && <div className="weaknote">The licence: {s.licence.error}</div>}
+      <div className="rowbtns">
+        <button className="btn primary" disabled={!s.licence.present || s.install.running} onClick={start}>{s.install.running ? "installing…" : s.ready ? "Install again" : "Install"}</button>
+        {s.install.ok === false && !s.install.running && <span className="warn small">the last install failed: see the log</span>}
+      </div>
+      {err && <div className="weaknote">{err}</div>}
+      {s.log.length > 0 && <pre className="log logbox">{s.log.join("\n")}</pre>}
+    </Panel>
   );
 }
 

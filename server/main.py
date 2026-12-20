@@ -12,6 +12,7 @@ import contextvars
 import json
 import os
 import socket
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -33,6 +34,7 @@ from . import jobinfo as JI  # noqa: E402
 from . import reviewapi as RV  # noqa: E402
 from . import understandapi as UN  # noqa: E402
 from . import update as UP  # noqa: E402
+from . import sparknlp as SN  # noqa: E402
 
 app = FastAPI(title="deid-lake-flow", docs_url="/api/docs", openapi_url="/api/openapi.json")
 CONFIG = os.environ.get("DEIDLAKE_CONFIG", str(C.DEFAULT_CONFIG))
@@ -282,6 +284,30 @@ def update_now():
     """git pull --ff-only, the pinned packages when they changed, then the server starts again (same port)"""
     try:
         return UP.update(J.running(cfg()))
+    except Exception as e:                                       # noqa: BLE001
+        bad(e, 409)
+
+
+# ---------------------------------------------------------------- the machine: doctor, Spark NLP
+@app.get("/api/doctor", response_class=PlainTextResponse)
+def doctor():
+    """python -m deidlake.doctor with the Python of this server: versions, Java, paths; no secret is printed"""
+    env = {**os.environ, "DEIDLAKE_HOME": cfg()["_home"]}
+    r = subprocess.run([sys.executable, "-m", "deidlake.doctor"], capture_output=True, text=True, timeout=120,
+                       cwd=Path(__file__).resolve().parent.parent, env=env)
+    return (r.stdout + (r.stderr or "")).rstrip() + "\n"
+
+
+@app.get("/api/sparknlp")
+def sparknlp_status():
+    return SN.status(cfg())
+
+
+@app.post("/api/sparknlp/install")
+def sparknlp_install():
+    """spark-nlp and spark-nlp-jsl of the licence's versions and pyspark, into this server's Python, in the background"""
+    try:
+        return SN.install(cfg(), J.running(cfg()))
     except Exception as e:                                       # noqa: BLE001
         bad(e, 409)
 

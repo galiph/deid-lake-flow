@@ -51,6 +51,11 @@ export interface TableRow {
   approved: number; left: number | null; undecided: number | null; free_text: string[]; map: string; map_differs: string[];
   deid: string; deid_rows: number | null; finished: string; state: string; job: string | null; result: any;
 }
+export interface SparkNlp {
+  python: string; installed: Record<string, string | null>; java: string | null; ready: boolean; pyspark_spec: string;
+  licence: { present: boolean; jsl_version?: string | null; public_version?: string | null; has_secret?: boolean; error?: string };
+  install: { running: boolean; started: number | null; ended: number | null; ok: boolean | null }; log: string[];
+}
 export interface Tables { tables: TableRow[]; made: string; license_found: boolean; shift: boolean }
 
 export interface URelation {
@@ -101,6 +106,9 @@ export const api = {
   system: () => req<System>("GET", "/api/system"),
   config: () => req<Config>("GET", "/api/config"),
   saveConfig: (text: string) => req<Config>("PUT", "/api/config/raw", { text }),
+  doctor: () => fetch("/api/doctor").then((r) => r.text()),
+  sparknlp: () => req<SparkNlp>("GET", "/api/sparknlp"),
+  sparknlpInstall: () => req<{ started: boolean; packages: string[] }>("POST", "/api/sparknlp/install"),
   saveLicense: (text: string) => req<{ ok: boolean }>("PUT", "/api/config/license", { text }),
   saveConnection: (values: Record<string, string>) => req<{ names: string[] }>("PUT", "/api/config/connection", { values }),
   saveShift: (days: number, seconds: number, replace: boolean) => req<{ ok: boolean }>("PUT", "/api/config/shift", { days, seconds, replace }),

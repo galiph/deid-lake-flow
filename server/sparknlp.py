@@ -1,0 +1,118 @@
+"""Spark NLP for Healthcare from the Config page: what is installed (pyspark, spark-nlp, spark-nlp-jsl, Java), what the
+licence asks for (its versions, never its secret), and the install itself: the same packages as ./setup.sh, into the
+Python that runs this server, in the background, with a log the page reads (the secret is cut out of every line).
+
+The server itself never imports Spark: jobs are separate processes, so what is installed here is used by the next job
+without a restart."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from importlib import metadata
+from pathlib import Path
+
+APP_DIR = Path(__file__).resolve().parent.parent
+PYSPARK = os.environ.get("PYSPARK") or "pyspark==3.5.*"
+PACKAGES = {"pyspark": "pyspark", "spark-nlp": "sparknlp", "spark-nlp-jsl": "sparknlp_jsl"}
+_state: dict = {"running": False, "started": None, "ended": None, "ok": None, "log": None}
+_lock = threading.Lock()
+
+
+def _version(dist: str) -> str | None:
+    try:
+        return metadata.version(dist)
+    except metadata.PackageNotFoundError:
+        return None
+
+
+def _java() -> str | None:
+    java = shutil.which("java")
+    if not java:
+        return None
+    try:
+        r = subprocess.run([java, "-version"], capture_output=True, text=True, timeout=20)
+    except Exception:                                            # noqa: BLE001
+        return None
+    out = (r.stderr or r.stdout or "").splitlines()
+    return out[0].strip() if r.returncode == 0 and out else None
+
+
+def _licence(path: Path) -> dict:
+    if not path.exists():
+        return {"present": False}
+    try:
+        d = json.loads(path.read_text())
+    except ValueError:
+        return {"present": True, "error": "not a JSON file"}
+    return {"present": True, "jsl_version": d.get("JSL_VERSION") or None, "public_version": d.get("PUBLIC_VERSION") or None,
+            "has_secret": bool(d.get("SECRET"))}
+
+
+def _log_path(home: str) -> Path:
+    return Path(home) / "logs" / "sparknlp-install.log"
+
+
+def status(cfg: dict) -> dict:
+    lic = _licence(Path(cfg["license"]))
+    installed = {name: _version(name) for name in PACKAGES}
+    want = {"spark-nlp": lic.get("public_version"), "spark-nlp-jsl": lic.get("jsl_version")}
+    matches = all(installed[k] and (not v or installed[k] == v) for k, v in want.items()) and bool(installed["pyspark"])
+    log = _log_path(cfg["_home"])
+    tail = log.read_text(errors="replace").splitlines()[-60:] if log.exists() else []
+    return {"python": sys.executable, "installed": installed, "java": _java(), "licence": lic, "ready": matches,
+            "pyspark_spec": PYSPARK, "install": {k: _state[k] for k in ("running", "started", "ended", "ok")}, "log": tail}
+
+
+def install(cfg: dict, running_jobs: list) -> dict:
+    """pip install spark-nlp / spark-nlp-jsl of the licence's versions and pyspark, in the background"""
+    lic_path = Path(cfg["license"])
+    lic = _licence(lic_path)
+    if not lic["present"]:
+        raise RuntimeError("no licence yet: upload it first")
+    d = json.loads(lic_path.read_text())
+    secret, pub, jsl = d.get("SECRET"), d.get("PUBLIC_VERSION"), d.get("JSL_VERSION")
+    if not (secret and pub and jsl):
+        raise RuntimeError("the licence has no SECRET, PUBLIC_VERSION or JSL_VERSION: is it the Spark NLP for Healthcare licence JSON?")
+    if running_jobs:
+        raise RuntimeError(f"{len(running_jobs)} job(s) running: wait for them or stop them first (they use these packages)")
+    with _lock:
+        if _state["running"]:
+            raise RuntimeError("the install is already running")
+        _state.update(running=True, started=time.time(), ended=None, ok=None)
+    pkgs = [f"spark-nlp=={pub}", f"spark-nlp-jsl=={jsl}", PYSPARK]
+    lock = APP_DIR / "requirements.lock.txt"
+    uv = shutil.which("uv") or next((str(p) for p in [Path.home() / ".local/bin/uv"] if p.exists()), None)
+    index = f"https://pypi.johnsnowlabs.com/{secret}"
+    if uv:
+        cmd = [uv, "pip", "install", "--python", sys.executable, *(["-c", str(lock)] if lock.exists() else []), *pkgs]
+        env = {**os.environ, "UV_EXTRA_INDEX_URL": index}
+    else:
+        cmd = [sys.executable, "-m", "pip", "install", "--extra-index-url", index, *(["-c", str(lock)] if lock.exists() else []), *pkgs]
+        env = dict(os.environ)
+    log = _log_path(cfg["_home"])
+    log.parent.mkdir(parents=True, exist_ok=True)
+    threading.Thread(target=_run, args=(cmd, env, log, secret, pkgs), daemon=True).start()
+    return {"started": True, "packages": pkgs}
+
+
+def _run(cmd: list[str], env: dict, log: Path, secret: str, pkgs: list[str]) -> None:
+    ok = False
+    with log.open("w") as f:
+        def w(line: str) -> None:
+            f.write(line.replace(secret, "***").rstrip("\n") + "\n")
+            f.flush()
+        w(f"{time.strftime('%Y-%m-%d %H:%M:%S')} install into {sys.executable}: {', '.join(pkgs)}")
+        try:
+            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, cwd=APP_DIR)
+            for line in p.stdout:                                # type: ignore[union-attr]
+                w(line)
+            ok = p.wait() == 0
+            w(f"{time.strftime('%Y-%m-%d %H:%M:%S')} " + ("done" if ok else f"failed (exit {p.returncode})"))
+        except Exception as e:                                   # noqa: BLE001
+            w(f"failed: {e}")
+    _state.update(running=False, ended=time.time(), ok=ok)

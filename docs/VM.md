@@ -36,7 +36,7 @@ cd ~/deid-lake-flow && ./setup.sh
 ```
 It installs Python 3.10 and the app's exact package versions into `~/deid-lake-flow/.venv`, makes the app home
 `~/deid-home` with its `config.yaml`, and ends with the machine check. Done when no line says `FAIL`; the `later`
-lines (Spark NLP, Java) are for the deid only, step 14. (To keep the app home somewhere else:
+lines (Spark NLP, Java) are for the text check (PHI Guard) and the deid, step 14. (To keep the app home somewhere else:
 `export DEIDLAKE_HOME=/path` in `~/.bashrc` before this step, outside `~/deid-lake-flow`.)
 
 **4. Start.**
@@ -97,12 +97,17 @@ decide, `p` to approve. Columns are never dropped: `m` (masked) keeps a column b
 
 ## D. Deidentify (later, when every column is decided)
 
-**13. Config page → Later: deid.**
+**13. Config page → Spark NLP and deid.**
 1. **Licence**: upload the Spark NLP for Healthcare licence JSON.
 2. **Date shift**: days and seconds. Save it once. Every table deidentified later uses it, so do not change it after
    the first deid (tables made with two shifts do not join on dates).
 
-**14. Spark NLP for Healthcare** (the versions the licence names; Java must be there: `java -version`).
+**14. Spark NLP for Healthcare** (the versions the licence names; Java must be there: `java -version`). Needed
+for the text check (PHI Guard, while exploring) too, so it can come before the rest of D.
+- **In the app**: Config page → Spark NLP for Healthcare → **Install**. It installs into the app's Python in the
+  background and shows the log; the next job uses it, no restart. **Machine check → Check** shows the same lines as
+  the check below.
+- **Or in a terminal**:
 
 ```bash
 pkill -f "server --port 8767"; cd ~/deid-lake-flow && ./setup.sh
