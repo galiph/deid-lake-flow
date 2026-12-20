@@ -62,8 +62,12 @@ def _share(r, stat):
 
 # value shapes (letters -> A, digits -> 9) that are dates, whatever the separator or the order:
 # 9999-99-99, 9999/99/99, 99/99/9999, each with an optional time ("9999/99/99 99:99:99", "99/99/9999, 99:99:99")
-_DATE = r"(9999[-/]99[-/]99|99[-/]99[-/]9999)"
-_TIME = r"99:99(:99)?(\.9+)?( ?AA)?"
+# ... in more spellings: 1/31/2024, 01-31-24, 2024.01.31, 31.01.2024, 31-Jan-2024, 31 JAN 2024, Jan 31, 2024 (a dotted
+# date needs a four-digit year: 10.2.15 is a version)
+_MON = r"(Aaa|AAA|Aaaa+|AAAA+)"
+_DATE = (r"(9999[-/.]9{1,2}[-/.]9{1,2}|9{1,2}[-/]9{1,2}[-/](99|9999)|9{1,2}\.9{1,2}\.9999"
+         rf"|9{{1,2}}[- ]{_MON}[- ](99|9999)|{_MON}\.? 9{{1,2}},? 9999)")
+_TIME = r"9{1,2}:99(:99)?(\.9+)?( ?(AA|aa))?"
 SHAPE_KINDS = (("timestamp", re.compile(f"{_DATE}[ ,A]+{_TIME}")), ("date", re.compile(_DATE)), ("time", re.compile(_TIME)))
 
 
@@ -162,6 +166,73 @@ def _state_share(r):
     return sum(n for v, n in counts if v in US_STATES) / total if total else 0.0
 
 
+# Strong value kinds, read from the shapes of the values (letters -> A / a, digits -> 9, the rest kept): the shape alone
+# says what the value is. (shape pattern, entity, what it is). URLs and IP addresses are masked: deid has no entity of
+# its own for them yet.
+STRONG_SHAPES = (
+    (re.compile(r"[Aa9._%+'-]+@[Aa9-]+(\.[Aa9-]+)*\.[Aa]{2,}"), "email", "email addresses"),
+    (re.compile(r"([Aa]{4,5}://|[Aa]{3}\.[Aa9-]+\.[Aa]{2,}).*"), "masked", "web addresses (URLs)"),
+    (re.compile(r"9{1,3}\.9{1,3}\.9{1,3}\.9{1,3}(:9+)?"), "masked", "IP addresses"),
+    (re.compile(r"(\+9{1,3}[ .-]?)?(\(999\) ?|999[ .-])999[ .-]9999( ?[Aa]{1,3}\.? ?9{1,6})?"), "phone", "phone numbers"),
+    (re.compile(r"999-99-9999|999 99 9999"), "id", "social security numbers"),
+    (re.compile(r"99999-9999"), "zip", "ZIP+4 codes"),
+)
+# plain digits: a phone, an SSN, a ZIP code or a date only when the name says so too
+WEAK_SHAPES = {"phone": re.compile(r"(\+?9)?9{10}"), "ssn": re.compile(r"9{9}"), "zip": re.compile(r"9{5}"), "date": re.compile(r"9{8}")}
+PHONE_WORDS = {"PHONE", "FAX", "TEL", "TELEPHONE", "MOBILE"}
+SSN_WORDS = {"SSN", "SOCIAL"}
+ZIP_WORDS = {"ZIP", "POSTAL", "ZIPCODE", "POSTCODE"}
+MIXED = 0.5            # this share or more of one strong kind (but under MIN_SHARE): a person looks
+
+
+def shape_share(r, pattern):
+    """Share of the non-null values whose shape matches the pattern (from the profile's most common shapes)."""
+    nn = r.get("non_null") or 0
+    return min(1.0, sum(n for shape, n in _shapes(r) if shape and pattern.fullmatch(shape.strip())) / nn) if nn else 0.0
+
+
+def strong_kind(r):
+    """(entity, share, what) of the strong kind most of the values have, or (None, 0, "")."""
+    best = (None, 0.0, "")
+    for pattern, entity, what in STRONG_SHAPES:
+        share = shape_share(r, pattern)
+        if entity == "email":
+            share = max(share, _share(r, "n_email"))
+        if what.startswith("social"):
+            share = max(share, _share(r, "n_ssn"))
+        if share > best[1]:
+            best = (entity, share, what)
+    return best
+
+
+def _yyyymmdd(r):
+    """the common values of an eight-digit column are dates (19000101 ... 21001231)"""
+    vals = [str(v).strip() for v, _ in json.loads(r.get("top") or "[]") if v is not None and str(v).strip()]
+    ok = [v for v in vals if re.fullmatch(r"(19|20)\d\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])", v)]
+    return bool(vals) and len(ok) == len(vals)
+
+
+def weak_kind(r, name):
+    """(entity, reason) when plain digits fit what the name says (PHONE + ten digits, SSN + nine, ZIP + five,
+    a date name + eight digits that are dates), else (None, "")."""
+    parts = set(r["column"].upper().split("_"))
+    if (r.get("non_null") or 0) < MIN_VALUES:
+        return None, ""
+    checks = []
+    if name == "phone" or parts & PHONE_WORDS:
+        checks.append(("phone", shape_share(r, WEAK_SHAPES["phone"]) + shape_share(r, STRONG_SHAPES[3][0]), "phone numbers"))
+    if parts & SSN_WORDS:
+        checks.append(("id", shape_share(r, WEAK_SHAPES["ssn"]) + shape_share(r, STRONG_SHAPES[4][0]), "social security numbers"))
+    if name == "zip" or parts & ZIP_WORDS:
+        checks.append(("zip", shape_share(r, WEAK_SHAPES["zip"]) + shape_share(r, STRONG_SHAPES[5][0]), "ZIP codes"))
+    if name in DATE_FAMILY and _yyyymmdd(r):
+        checks.append(("date", shape_share(r, WEAK_SHAPES["date"]), "dates written as YYYYMMDD"))
+    for entity, share, what in checks:
+        if share >= MIN_SHARE:
+            return entity, f"name says so and {min(share, 1):.0%} of values are {what}"
+    return None, ""
+
+
 def value_evidence(r):
     """What the type and the values say on their own: (entity, reason) or (None, "")."""
     dtype = r["data_type"]
@@ -177,9 +248,9 @@ def value_evidence(r):
         return ("timestamp" if t >= d else "date"), f"{d + t:.0%} of values are dates"
     if shares["time"] >= MIN_SHARE:
         return "time", f"{shares['time']:.0%} of values are times of day, with no date"
-    for det, entity in (("email", "email"), ("ssn", "id")):
-        if _share(r, f"n_{det}") >= MIN_SHARE:
-            return entity, f"{_share(r, f'n_{det}'):.0%} of values look like {det}"
+    entity, share, what = strong_kind(r)
+    if entity and share >= MIN_SHARE:
+        return entity, f"{share:.0%} of values are {what}"
     if _share(r, "n_rtf") >= 0.5:
         return "free_text", f"{_share(r, 'n_rtf'):.0%} of values are RTF"
     if r["len_avg"] >= FREE_TEXT_LEN and _share(r, "n_space") >= 0.5:
@@ -228,10 +299,16 @@ def decide(r, comment="", tail=None):
             return (value, 0.95 if both else 0.9, "auto", "name+value" if both else "value",
                     f"{why_name}; {why_value}" if both else why_value)
         return name, 0.5, "review", "conflict", f"{why_name}, but {why_value}"
-    if name in DATE_FAMILY and nn:
-        return name, 0.5, "review", "conflict", f"{why_name}, but the values are not dates (deid would skip them)"
+    weak, why_weak = weak_kind(r, name)
+    if weak:
+        return weak, 0.95, "auto", "name+value", f"{why_name}; {why_weak}" if why_name else why_weak
     if name in WEAK and nn >= MIN_VALUES and _share(r, f"n_{name}") >= MIN_SHARE:
         return name, 0.95, "auto", "name+value", f"{why_name}; {_share(r, f'n_{name}'):.0%} of values look like {name}"
+    mixed, share, what = strong_kind(r) if dtype == "TEXT" and nn >= MIN_VALUES else (None, 0.0, "")
+    if mixed and share >= MIXED:    # most values are phones (or emails, ...), some are not: PHI in those rows at least
+        return mixed, 0.5, "review", "value", f"{share:.0%} of values are {what}, the rest are not" + (f" ({why_name})" if why_name else "")
+    if name in DATE_FAMILY and nn:
+        return name, 0.5, "review", "conflict", f"{why_name}, but the values are not dates (deid would skip them)"
     if name == "age" and is_unit_name(r["column"]) and dtype == "TEXT" and distinct and distinct <= LOW_CARD:
         seen = [str(v) for v, _ in _shapes(r) + json.loads(r.get("top") or "[]") if v is not None]
         if seen and not any(re.search(r"\d", v) for v in seen):    # "years", "days": the unit of an age, no value
