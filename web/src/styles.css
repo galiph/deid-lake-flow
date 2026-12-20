@@ -271,3 +271,7 @@ pre.logbox { max-height: 320px; margin: 6px 0 0; }
 .fval:hover { border-color: var(--blue); }
 .fval.on { border-color: var(--blue); background: var(--blue); color: #fff; }
 .fval.on .muted { color: inherit; opacity: .8; }
+.cols3 > .pane { position: relative; }
+.grip { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 5; }
+.grip:hover, body.dragging .grip { background: linear-gradient(90deg, transparent 3px, var(--blue) 3px, var(--blue) 5px, transparent 5px); }
+body.dragging { cursor: col-resize; user-select: none; }

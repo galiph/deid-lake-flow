@@ -20,6 +20,18 @@ const ISSUE: Record<string, string> = {
   rules_ok: "The value rules propose PHI here, but you approved it as not PHI: the check only warns.",
   ok: "Decided ok (accept the proposal), but the proposal is not the same in every table: decide it with an entity.",
 };
+/** a handle on the right edge of a pane: drag it to change the pane's width */
+function Grip({ onDrag }: { onDrag: (dx: number) => void }) {
+  const down = (e: React.PointerEvent) => {
+    e.preventDefault();
+    let x = e.clientX;
+    const move = (m: PointerEvent) => { onDrag(m.clientX - x); x = m.clientX; };
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); document.body.classList.remove("dragging"); };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); document.body.classList.add("dragging");
+  };
+  return <div className="grip" onPointerDown={down} title="drag to change the width" />;
+}
+
 const tkey = (t: TableRef) => `${t.database}.${t.schema}.${t.table}`;
 const skey = (t: TableRef) => `${t.database}.${t.schema}`;
 
@@ -40,6 +52,12 @@ export function ReviewPage() {
   const [tab, setTab] = useState("todo");
   const [q, setQ] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
+  // the widths of the tables and the columns lists, dragged by the grip on their right edge; kept in this browser
+  const [widths, setWidths] = useState<number[]>(() => { try { const w = JSON.parse(localStorage.getItem("deidlake.reviewWidths") || ""); return Array.isArray(w) && w.length === 2 ? w : [260, 340]; } catch { return [260, 340]; } });
+  const resize = (i: number, dx: number) => setWidths((w) => {
+    const n = [...w]; n[i] = Math.max(160, Math.min(900, n[i] + dx));
+    localStorage.setItem("deidlake.reviewWidths", JSON.stringify(n)); return n;
+  });
   const [f, setF] = useState<Record<string, string>>(() => { try { return JSON.parse(localStorage.getItem("deidlake.filters") || "{}"); } catch { return {}; } });
   const setFilter = (k: string, v: string) => { const n = { ...f, [k]: v }; if (!v) delete n[k]; setF(n); localStorage.setItem("deidlake.filters", JSON.stringify(n)); };
   const [tq, setTq] = useState("");
@@ -190,8 +208,9 @@ export function ReviewPage() {
         <button className="btn" title="the deid map of every schema from the decisions and approvals" onClick={() => after(api.act({ action: "build_map" }))}>Build map</button>
         <button className="btn" onClick={() => goPage("#/tables")}>Tables →</button>
       </div>
-      <div className="cols3">
+      <div className="cols3" style={{ gridTemplateColumns: `${widths[0]}px ${widths[1]}px 1fr` }}>
         <div className="pane">
+          <Grip onDrag={(dx) => resize(0, dx)} />
           <div className="tools">
             <select value={schema} onChange={(e) => { setSchema(e.target.value); go(null, column); }}>
               <option value="">all schemas ({tables.length} tables)</option>
@@ -217,6 +236,7 @@ export function ReviewPage() {
           </div>
         </div>
         <div className="pane">
+          <Grip onDrag={(dx) => resize(1, dx)} />
           <div className="tools">
             <div className="searchrow">
               <input type="search" placeholder="search columns" value={q} onChange={(e) => setQ(e.target.value)} />
