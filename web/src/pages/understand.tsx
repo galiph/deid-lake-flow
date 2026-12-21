@@ -199,7 +199,7 @@ function RootCompare({ which, g, act }: { which: "patient" | "visit"; g: NonNull
     <div><b>{which}</b>: {r.current ? <><b>{short(r.current.table)}</b>{r.current.column ? `.${r.current.column}` : ""} <span className="muted small">
       {r.chosen ? "chosen by you" : "suggested, not confirmed (Classify uses it all the same)"}</span></> : <span className="muted">none found</span>}
       {r.chosen && <> <button className="btn small" onClick={() => act({ action: "root", which, table: null })}>back to the suggestion</button></>}</div>
-    {cands.length > 0 && <div className="scrollx"><table className="grid rootcmp">
+    {cands.length > 0 && <div className="scrollx"><table className="grid rootcmp" style={{ minWidth: 260 + 220 * cands.length }}>
       <thead><tr><th>what a {which} root has</th>{cands.map((c) => <th key={c.table} className={c.table === r.current?.table ? "cur" : ""}>
         <div className="cand"><span>schema</span>{c.table.split(".").slice(-2)[0]}<span>table</span><b>{short(c.table)}</b><span>column</span>{c.column || "–"}
           {group[c.table].length > 1 && <><span>same rows</span><span className="twin" title={`one ${which} in two tables: a column that points to either is the ${which} key`}>

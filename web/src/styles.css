@@ -277,8 +277,9 @@ pre.logbox { max-height: 320px; margin: 6px 0 0; }
 body.dragging { cursor: col-resize; user-select: none; }
 .rootcmp { margin: 6px 0 4px; font-size: 12.5px; }
 .rootcmp td, .rootcmp th { vertical-align: top; padding: 5px 10px; }
-.rootcmp td:first-child { min-width: 200px; max-width: 300px; }
-.rootcmp th:not(:first-child), .rootcmp td:not(:first-child) { min-width: 210px; }
+.rootcmp { table-layout: fixed; width: 100%; }    /* the candidates share the width equally */
+.rootcmp th:first-child, .rootcmp td:first-child { width: 260px; }
+.rootcmp td, .rootcmp th { overflow-wrap: anywhere; }
 .rootcmp .cur { background: color-mix(in srgb, var(--blue) 8%, transparent); }
 .okmark { color: var(--green, #2e9e5b); font-weight: 600; } .nomark { color: var(--red, #c0392b); font-weight: 600; }
 .scrollx { overflow-x: auto; }
