@@ -144,33 +144,51 @@ def build(work_dir: str, u: dict) -> dict:
         if x["said"].get("role"):
             x["role"] = x["said"]["role"]
 
+    def twins(key):
+        """tables with the same rows as this one that point to it and that it points to: one thing split in two
+        tables (a visit and its billing part), so a column that points to a twin points to the root"""
+        t = by.get(key)
+        if not t:
+            return []
+        return sorted(k for k in set(t["parents"]) & set(t["children"])    # a copy in another schema (the same name) is not a twin
+                      if k != key and by[k]["table"] != t["table"] and by[k]["rows"] is not None and by[k]["rows"] == t["rows"])
+
+    def merge(suggested, measure):
+        """one suggestion per thing: twins fold into the one with the most of measure (person columns, dates)"""
+        out, seen = [], set()
+        for sg in suggested:
+            if sg["table"] in seen:
+                continue
+            group = [sg["table"]] + twins(sg["table"])
+            seen.update(group)
+            best = max(group, key=lambda k: (measure(by[k]), k == sg["table"]))
+            column = sg["column"] if best == sg["table"] else (by[best]["key_column"] or sg["column"])
+            why = sg["why"] + (f"; the same rows as {', '.join(g.split('.')[-1] for g in group if g != best)}: one thing in two tables"
+                               if len(group) > 1 else "")
+            out.append(dict(sg, table=best, column=column, why=why, twins=[g for g in group if g != best]))
+        return out
+
     # roots: suggestions, then what a person chose
     pat = sorted(((x["reach"] + 3 * min(len(x["person"]), 3) + 2 * x["patient_word"], x) for x in info
                   if x["role"] != "lookup" and (x["in"] or x["person"])), key=lambda sx: -sx[0])
     suggest_p = [{"table": x["key"], "column": x["key_column"], "score": s,
                   "why": f"reached by {x['reach']} tables" + (f"; person columns: {', '.join(x['person'][:4])}" if x["person"] else "")
-                  + ("; the name says patient" if x["patient_word"] else "")} for s, x in pat[:3] if s > 0]
+                  + ("; the name says patient" if x["patient_word"] else "")} for s, x in pat[:4] if s > 0]
+    suggest_p = merge(suggest_p, lambda x: len(x["person"]))[:3]
     chosen = (dec.get("roots") or {}).get("patient") or None
     patient = chosen or (suggest_p[0] if suggest_p else None)
     vis = []
     if patient and patient["table"] in by:
         for x in info:
-            if patient["table"] in x["parents"] and x["role"] != "lookup":
+            mine = {patient["table"], *twins(patient["table"])}
+            if mine & set(x["parents"]) and x["role"] != "lookup" and x["key"] not in mine and x["table"] != by[patient["table"]]["table"]:
                 vis.append((x["in"] + 2 * x["visit_word"] + (1 if x["dates"] else 0), x))
     vis.sort(key=lambda sx: -sx[0])
     suggest_v = [{"table": x["key"], "column": x["key_column"], "score": s,
                   "why": f"points to the patient root, {x['in']} tables point to it" + ("; has dates" if x["dates"] else "")
-                  + ("; the name says visit" if x["visit_word"] else "")} for s, x in vis[:3] if s > 0]
+                  + ("; the name says visit" if x["visit_word"] else "")} for s, x in vis[:4] if s > 0]
+    suggest_v = merge(suggest_v, lambda x: len(x["dates"]))[:3]
     visit = (dec.get("roots") or {}).get("visit") or (suggest_v[0] if suggest_v else None)
-
-    def twins(root):
-        """tables with the same rows as the root that point to it and that it points to: one thing split in two
-        tables (a visit and its billing part), so a column that points to a twin points to the root"""
-        if not root or root["table"] not in by:
-            return []
-        t = by[root["table"]]
-        return sorted(k for k in set(t["parents"]) & set(t["children"])
-                      if k != t["key"] and by[k]["rows"] is not None and by[k]["rows"] == t["rows"])
 
     # the tree from the patient root
     tree, level = [], {}
@@ -189,7 +207,7 @@ def build(work_dir: str, u: dict) -> dict:
     for x in info:
         x["level"] = level.get(x["key"])
     return {"tables": info, "edges": len(edges),
-            "roots": {"patient": {"chosen": chosen, "current": patient, "suggested": suggest_p, "twins": twins(patient)},
+            "roots": {"patient": {"chosen": chosen, "current": patient, "suggested": suggest_p, "twins": twins(patient["table"]) if patient else []},
                       "visit": {"chosen": (dec.get("roots") or {}).get("visit"), "current": visit, "suggested": suggest_v,
-                                "twins": twins(visit)}},
+                                "twins": twins(visit["table"]) if visit else []}},
             "tree": tree, "unreached": sorted(x["key"] for x in info if x["level"] is None)}

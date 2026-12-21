@@ -285,3 +285,4 @@ body.dragging { cursor: col-resize; user-select: none; }
 .rootcmp th { font-weight: normal; text-align: left; }
 .cand { display: grid; grid-template-columns: auto 1fr; gap: 1px 8px; overflow-wrap: anywhere; }
 .cand span { color: var(--muted, #888); font-size: 11px; text-transform: none; }
+.cand .twin { color: var(--text); font-size: 12px; text-transform: none; font-style: italic; }

@@ -154,18 +154,20 @@ function RootCompare({ which, g, act }: { which: "patient" | "visit"; g: NonNull
   const cands = [r.current, ...r.suggested].filter((c): c is URoot => !!c && !!byKey[c.table] && !seen.has(c.table) && !!seen.add(c.table));
   const patient = g.roots.patient.current?.table;
   const pt = patient ? byKey[patient] : undefined;
-  const keys = new Set(cands.map((c) => c.table));
-  const maxIn = Math.max(0, ...cands.map((c) => byKey[c.table].in));
+  // a candidate and its twins (the same rows in another table, folded by the server): one thing
+  const group: Record<string, string[]> = Object.fromEntries(cands.map((c) => [c.table, [c.table, ...((c.table === r.current?.table ? r.twins : c.twins) || [])]]));
+  const keys = new Set(Object.values(group).flat());
+  const patientKeys = new Set([patient, ...(g.roots.patient.twins || [])].filter(Boolean) as string[]);
+  const maxIn = Math.max(0, ...cands.map((c) => pointing(byKey[c.table]).size));
   // what a table points to, without itself and its copies in other schemas (the same table name)
   const parents = (t: UTable) => t.parents.filter((p) => p !== t.key && short(p) !== t.table);
   // a patient may point to code lists and small reference tables (its organisation, its site): at most a tenth of its rows
   const reference = (t: UTable, p: string) => byKey[p]?.role === "lookup" || (byKey[p]?.rows != null && t.rows != null && byKey[p].rows! <= Math.max(1000, t.rows / 10));
   const lookups = (t: UTable) => parents(t).filter((p) => !reference(t, p));
-  // twins: the same rows, pointing to each other: one thing split in two tables (a visit and its billing part)
-  const twin = (a: UTable, b: string) => { const o = byKey[b]; return !!o && a.parents.includes(b) && o.parents.includes(a.key) && a.rows != null && a.rows === o.rows; };
-  const details = (t: UTable) => parents(t).filter((p) => keys.has(p) && !twin(t, p));
-  const twinsOf = (t: UTable) => parents(t).filter((p) => keys.has(p) && twin(t, p));
-  const isPatient = (p: string) => !!pt && (p === pt.key || short(p) === pt.table);
+  const details = (t: UTable) => [...new Set([...mine(t)].flatMap((k) => parents(byKey[k] || t)))].filter((p) => keys.has(p) && !mine(t).has(p) && !(which === "visit" && isPatient(p)));
+  const isPatient = (p: string) => !!pt && (patientKeys.has(p) || short(p) === pt.table);
+  const mine = (t: UTable) => new Set(group[t.key] || [t.key]);
+  const pointing = (t: UTable) => new Set([...mine(t)].flatMap((k) => byKey[k]?.children || []).filter((k) => !mine(t).has(k)));
   const rows = (t: UTable) => t.rows == null ? "?" : num(t.rows);
   const checks: Check[] = which === "patient" ? [
     { label: "person columns", hint: "a patient table holds names, phones, ZIP codes, birth dates: 2 or more",
@@ -175,17 +177,17 @@ function RootCompare({ which, g, act }: { which: "patient" | "visit"; g: NonNull
         : parents(t).length ? `only small tables: ${parents(t).map(short).slice(0, 3).join(", ")}${parents(t).length > 3 ? ", …" : ""}` : "nothing",
       ok: (t) => lookups(t).length === 0 },
     { label: "tables pointing to it", hint: "most of the tables are about the patient: the most of the candidates",
-      value: (t) => `${t.in} (reached by ${t.reach})`, ok: (t) => t.in > 0 && t.in === maxIn },
+      value: (t) => `${pointing(t).size} (reached by ${t.reach})`, ok: (t) => pointing(t).size > 0 && pointing(t).size === maxIn },
     { label: "rows", hint: "fewer than the visit table: a patient has many visits",
       value: rows, ok: (t) => { const v = g.roots.visit.current && byKey[g.roots.visit.current.table]; return t.rows == null || !v || v.rows == null ? null : t.rows <= v.rows; } },
   ] : [
     { label: "points to the patient", hint: "a visit belongs to a patient: it points to the patient root",
-      value: (t) => pt ? (parents(t).some(isPatient) ? "yes" : "no") : "no patient root", ok: (t) => parents(t).some(isPatient) },
+      value: (t) => pt ? ([...mine(t)].some((k) => parents(byKey[k] || t).some(isPatient)) ? "yes" : "no") : "no patient root",
+      ok: (t) => [...mine(t)].some((k) => parents(byKey[k] || t).some(isPatient)) },
     { label: "a detail of another candidate", hint: "a table that points to another candidate is a detail of it (billing, procedures of a visit)",
-      value: (t) => [details(t).map(short).join(", "), twinsOf(t).length ? `same rows as ${twinsOf(t).map(short).join(", ")}: one ${which} in two tables, both count` : ""].filter(Boolean).join("; ") || "no",
-      ok: (t) => details(t).length ? false : twinsOf(t).length ? null : true },
+      value: (t) => details(t).map(short).join(", ") || "no", ok: (t) => details(t).length === 0 },
     { label: "tables pointing to it", hint: "procedures, results, bills point to the visit: the most of the candidates",
-      value: (t) => `${t.in}`, ok: (t) => t.in > 0 && t.in === maxIn },
+      value: (t) => `${pointing(t).size}`, ok: (t) => pointing(t).size > 0 && pointing(t).size === maxIn },
     { label: "dates", hint: "a visit has a date",
       value: (t) => t.dates.length ? `${t.dates.length}: ${t.dates.slice(0, 2).join(", ")}${t.dates.length > 2 ? ", …" : ""}` : "none", ok: (t) => t.dates.length > 0 },
     { label: "rows", hint: "more than the patient table: a patient has many visits",
@@ -199,7 +201,9 @@ function RootCompare({ which, g, act }: { which: "patient" | "visit"; g: NonNull
       {r.chosen && <> <button className="btn small" onClick={() => act({ action: "root", which, table: null })}>back to the suggestion</button></>}</div>
     {cands.length > 0 && <div className="scrollx"><table className="grid rootcmp">
       <thead><tr><th>what a {which} root has</th>{cands.map((c) => <th key={c.table} className={c.table === r.current?.table ? "cur" : ""}>
-        <div className="cand"><span>schema</span>{c.table.split(".").slice(-2)[0]}<span>table</span><b>{short(c.table)}</b><span>column</span>{c.column || "–"}</div>
+        <div className="cand"><span>schema</span>{c.table.split(".").slice(-2)[0]}<span>table</span><b>{short(c.table)}</b><span>column</span>{c.column || "–"}
+          {group[c.table].length > 1 && <><span>same rows</span><span className="twin" title={`one ${which} in two tables: a column that points to either is the ${which} key`}>
+            {group[c.table].slice(1).map(short).join(", ")}</span></>}</div>
         <div className="small muted">{score(byKey[c.table])} of {checks.length} ✓</div></th>)}</tr></thead>
       <tbody>{checks.map((ch) => <tr key={ch.label}><td title={ch.hint}>{ch.label}<div className="small muted">{ch.hint}</div></td>
         {cands.map((c) => { const t = byKey[c.table]; return <td key={c.table} className={c.table === r.current?.table ? "cur" : ""}>{mark(ch.ok(t))} {ch.value(t)}</td>; })}</tr>)}

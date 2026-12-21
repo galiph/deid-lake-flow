@@ -65,7 +65,7 @@ export interface URelation {
 }
 export interface UColumn { column: string; data_type: string; distinct: number | null; non_null: number | null; key: boolean; linked: boolean }
 export interface UOverlap { tried: number; found: number; containment: number | null; numeric: boolean; enough: boolean; min_containment: number }
-export interface URoot { table: string; column: string | null; score?: number; why: string }
+export interface URoot { table: string; column: string | null; score?: number; why: string; twins?: string[] }
 export interface UTable {
   key: string; database: string; schema: string; table: string; rows: number | null; columns: number; role: string; in: number; out: number;
   reach: number; dates: string[]; person: string[]; key_column: string | null; parents: string[]; children: string[]; level: number | null;
