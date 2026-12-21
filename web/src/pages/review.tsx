@@ -9,7 +9,9 @@ import { HUE, num, useApp } from "../util";
 
 const QUICK: [string, string][] = [["ok", "o"], ["none", "n"], ["id", "i"], ["masked", "m"], ["name", "a"], ["timestamp", "t"], ["phone", "h"], ["free_text", "f"]];
 // the state of a column's decision; conflicts, approvals, the model and run problems are filters (FACETS, "show only")
-const TABS: [string, string][] = [["todo", "To decide"], ["done", "Decided"], ["auto", "Automatic"], ["all", "All"]];
+// "empty": to decide, but every table of the column has no rows in this copy: nothing to look at here; the run on the
+// real data decides them (kept apart so the To decide list holds what can be decided now)
+const TABS: [string, string][] = [["todo", "To decide"], ["empty", "Empty in this copy"], ["done", "Decided"], ["auto", "Automatic"], ["all", "All"]];
 const FROM: Record<string, string> = { approval: "approved", decision: "your decision", table: "this table only", gold: "hand-made map", model: "model", rules: "rules" };
 const EVIDENCE: Record<string, string> = { values: "values seen", masked: "masked in this copy", partly: "partly masked", empty: "no values", "": "not known", unknown: "not profiled" };
 const ISSUE: Record<string, string> = {
@@ -92,7 +94,9 @@ export function ReviewPage() {
   const inTable = (it: Item) => (table === null ? mine(it).length > 0 : it.tables.includes(table));
   // the last Run of a table on the Tables page (map, check, deid, compare, verify) found a problem with this column
   const runProblem = (it: Item) => (it.run_problem || []).find((p, i) => p && inView(it.tables[i])) || "";
-  const inTab = (it: Item) => tab === "all" || (tab === "done" ? kind(it) === "done" || kind(it) === "ok" : kind(it) === tab);
+  const emptyOnly = (it: Item) => { const ev = inViewOf(it, it.evidence); return ev.length > 0 && ev.every((e) => e === "empty"); };
+  const tabOf = (it: Item) => { const k = kind(it); return k === "ok" ? "done" : k === "todo" && emptyOnly(it) ? "empty" : k; };
+  const inTab = (it: Item) => tab === "all" || tabOf(it) === tab;
   // the filters above the list (as in the first app): per table values count in the tables in view
   const inViewOf = <T,>(it: Item, list: T[]) => it.tables.map((id, i) => [id, list[i]] as [number, T]).filter(([id]) => inView(id)).map(([, v]) => v);
   const FACETS: { key: string; label: string; of: (it: Item) => string[] }[] = [
@@ -246,7 +250,7 @@ export function ReviewPage() {
               </select>
             </div>
             <div className="seg">{TABS.map(([k, label]) => {
-              const n = items.filter((it) => inTable(it) && passes(it) && (k === "all" || (k === "done" ? kind(it) === "done" || kind(it) === "ok" : kind(it) === k))).length;
+              const n = items.filter((it) => inTable(it) && passes(it) && (k === "all" || tabOf(it) === k)).length;
               return <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{label} {n}</button>;
             })}</div>
             {filterOpen && <div className="filterpanel">

@@ -466,6 +466,9 @@ def _empty_tables(work_dir, rows, comments, databases, keep):
                 proposed, why = ("date" if dtype == "DATE" else "timestamp"), f"type {dtype}"
             conf, status, source = 0.4, "review", "name" if proposed else "unknown"
             reason = "no rows in this copy, so no values to look at: " + (why if proposed else "choose by the name")
+            if proposed in ("id", "date", "timestamp"):    # the safe side: masked or shifted if the name is wrong
+                conf, status = 0.6, "auto"
+                reason = f"no rows in this copy; {why}: masked or shifted on the safe side (look again on the real data)"
             if not proposed and code_word(c["column"]):
                 conf, status, source = 0.7, "auto", "name"
                 reason = f"no rows in this copy; the name says a code ({code_word(c['column'])})"
@@ -661,6 +664,7 @@ def _previous(path):
 def _compare(before, rows):
     """one line of counts: what changed since the last run (no names, no values)"""
     now = {(r["database"], r["schema"], r["table"], r["column"]): (r["proposed"], r["status"]) for r in rows}
+    reasons = {(r["database"], r["schema"], r["table"], r["column"]): r["reason"] for r in rows}
     both = now.keys() & before.keys()
     proposal = sum(now[k][0] != before[k][0] for k in both)
     to_auto = sum(before[k][1] == "review" and now[k][1] == "auto" for k in both)
@@ -668,4 +672,7 @@ def _compare(before, rows):
     moves = Counter(f"{before[k][0] or 'none'}->{now[k][0] or 'none'}" for k in both if now[k][0] != before[k][0])
     line = (f"since the last run: {proposal} proposals changed, {to_auto} review -> auto, {to_review} auto -> review, "
             f"{len(now.keys() - before.keys())} new columns, {len(before.keys() - now.keys())} gone")
-    return line + (f"; changes: {dict(moves.most_common(8))}" if moves else "")
+    line += f"; changes: {dict(moves.most_common(8))}" if moves else ""
+    # why the proposals changed: the kind of the new reason, per change (counts only, no names)
+    why = Counter(f"{before[k][0] or 'none'}->{now[k][0] or 'none'}: {_pattern(reasons[k])}" for k in both if now[k][0] != before[k][0])
+    return line + (f"\n  changed, by reason: {dict(why.most_common(10))}" if why else "")

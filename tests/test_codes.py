@@ -68,3 +68,19 @@ def test_config_writes_code_words(tmp_path):
     import pytest
     with pytest.raises(ValueError):
         C.set_classify(p, {"code_words": ["BAD WORD"]})
+
+
+def test_empty_tables_date_and_id_names_are_auto(tmp_path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    cat = tmp_path / "catalog"
+    cat.mkdir()
+    pq.write_table(pa.Table.from_pylist([{"database": "MY_DB", "schema": "MY_SCHEMA", "table": "MY_TABLE", "rows": 0}]), cat / "tables.parquet")
+    cols = [("VISIT_ID", "NUMBER"), ("START_DATE", "TEXT"), ("ARM_TYPE", "TEXT"), ("NOTE_X", "TEXT")]
+    pq.write_table(pa.Table.from_pylist([{"database": "MY_DB", "schema": "MY_SCHEMA", "table": "MY_TABLE", "column": c, "data_type": t,
+                                          "position": i} for i, (c, t) in enumerate(cols)]), cat / "columns.parquet")
+    out = {r["column"]: r for r in classify._empty_tables(str(tmp_path), [], {}, None, lambda s, t, d=None: True)}
+    assert (out["VISIT_ID"]["proposed"], out["VISIT_ID"]["status"]) == ("id", "auto")
+    assert out["START_DATE"]["status"] == "auto" and out["START_DATE"]["proposed"] in ("date", "timestamp")
+    assert (out["ARM_TYPE"]["proposed"], out["ARM_TYPE"]["status"]) == ("", "auto")
+    assert out["NOTE_X"]["status"] == "review"
