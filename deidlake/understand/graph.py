@@ -17,7 +17,8 @@ the best parent of its column with a confidence of at least ACCEPT.
               name, phone, e-mail, address, birth date
     roots     the patient root: the table that describes a person, reached by the most tables; its key is the column
               most relations point to. The visit root: a table that points to the patient root and that many tables
-              point to, with a date. Suggestions only, until a person sets them.
+              point to, with a date. Suggestions only, until a person sets them. A root's twins: tables with its rows
+              that point to it both ways (a visit and its billing part): the same thing in two tables.
     tree      every table by its distance from the patient root (level 1 holds the patient key, ...)
 """
 from __future__ import annotations
@@ -162,6 +163,15 @@ def build(work_dir: str, u: dict) -> dict:
                   + ("; the name says visit" if x["visit_word"] else "")} for s, x in vis[:3] if s > 0]
     visit = (dec.get("roots") or {}).get("visit") or (suggest_v[0] if suggest_v else None)
 
+    def twins(root):
+        """tables with the same rows as the root that point to it and that it points to: one thing split in two
+        tables (a visit and its billing part), so a column that points to a twin points to the root"""
+        if not root or root["table"] not in by:
+            return []
+        t = by[root["table"]]
+        return sorted(k for k in set(t["parents"]) & set(t["children"])
+                      if k != t["key"] and by[k]["rows"] is not None and by[k]["rows"] == t["rows"])
+
     # the tree from the patient root
     tree, level = [], {}
     if patient and patient["table"] in by:
@@ -179,6 +189,7 @@ def build(work_dir: str, u: dict) -> dict:
     for x in info:
         x["level"] = level.get(x["key"])
     return {"tables": info, "edges": len(edges),
-            "roots": {"patient": {"chosen": chosen, "current": patient, "suggested": suggest_p},
-                      "visit": {"chosen": (dec.get("roots") or {}).get("visit"), "current": visit, "suggested": suggest_v}},
+            "roots": {"patient": {"chosen": chosen, "current": patient, "suggested": suggest_p, "twins": twins(patient)},
+                      "visit": {"chosen": (dec.get("roots") or {}).get("visit"), "current": visit, "suggested": suggest_v,
+                                "twins": twins(visit)}},
             "tree": tree, "unreached": sorted(x["key"] for x in info if x["level"] is None)}

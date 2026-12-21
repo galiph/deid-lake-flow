@@ -80,7 +80,7 @@ export interface Understand {
   relations: URelation[]; accept: number; roles: string[]; min_containment: number;
   graph: null | {
     tables: UTable[]; edges: number; unreached: string[];
-    roots: Record<"patient" | "visit", { chosen: URoot | null; current: URoot | null; suggested: URoot[] }>;
+    roots: Record<"patient" | "visit", { chosen: URoot | null; current: URoot | null; suggested: URoot[]; twins?: string[] }>;
     tree: { table: string; level: number; parent: string; via: string | null; to: string | null }[];
   };
 }

@@ -32,9 +32,13 @@ def _code_why(p: dict, r: dict) -> str:
 
 
 def _is_root(root: dict, col: tuple) -> bool:
-    """the root's key column, or the same table and key in another schema (a copy of the root)"""
+    """the root's key column, the same table and key in another schema (a copy of the root), or the key of a twin
+    of the root (the same rows in another table, graph.build)"""
     t, c = root.get("table"), root.get("column")
-    return bool(t and c) and col[3] == c and (store.tkey(*col[:3]) == t or col[2] == t.split(".", 2)[2])
+    if not (t and c) or col[3] != c:
+        return False
+    k = store.tkey(*col[:3])
+    return k == t or col[2] == t.split(".", 2)[2] or k in root.get("twins", [])
 
 
 def for_classify(cfg: dict) -> dict:
@@ -45,7 +49,8 @@ def for_classify(cfg: dict) -> dict:
     u = store.settings(cfg)
     g = graph.build(work, u)
     info = {x["key"]: x for x in g["tables"]}
-    roots = {w: ((g["roots"][w] or {}).get("current") or {}) for w in ("patient", "visit")}
+    roots = {w: dict((g["roots"][w] or {}).get("current") or {}, twins=(g["roots"][w] or {}).get("twins") or [])
+             for w in ("patient", "visit")}
     dec = store.decisions(work)
     rels = sorted(graph.accepted(store.all_relations(work, dec), dec, audit=True), key=lambda r: -r["confidence"])
     out: dict = {}
