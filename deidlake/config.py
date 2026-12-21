@@ -258,6 +258,49 @@ def set_profile(path: str | Path, values: dict) -> None:
 
 UNDERSTAND_KEYS = {"max_pairs": (int, 1, 10_000_000)}    # what the Config page sets in config.yaml understand:
 
+# Classify: a word of a column name that says the column holds codes (STATUS_CD, ENCOUNTER_TYPE): with few distinct
+# values and none written like a person's name, the column is a code, not PHI. config.yaml classify.code_words, set on
+# the Config page.
+CODE_WORDS = ["CD", "CODE", "TYPE", "STATUS", "FLAG", "IND", "CATEGORY", "CLASS", "LEVEL", "UNIT", "MODE"]
+
+
+def code_words(cfg: dict) -> list[str]:
+    """config.yaml classify.code_words, else CODE_WORDS"""
+    w = (cfg.get("classify") or {}).get("code_words")
+    return [str(x).strip().upper() for x in w if str(x).strip()] if isinstance(w, list) else list(CODE_WORDS)
+
+
+def set_classify(path: str | Path, values: dict) -> None:
+    """config.yaml's classify: block (code_words), the rest of the text kept; config.yaml.bak keeps the old file"""
+    import re
+    p = Path(path)
+    text = p.read_text() if p.exists() else ""
+    c = (yaml.safe_load(text) or {}).get("classify") or {}
+    c = dict(c) if isinstance(c, dict) else {}
+    for k, v in (values or {}).items():
+        if k != "code_words":
+            raise ValueError(f"classify: no setting {k!r}")
+        words = [str(x).strip().upper() for x in (v or [])]
+        if not all(re.fullmatch(r"[A-Z0-9]+", w) for w in words):
+            raise ValueError("code words: letters and digits only, one word each (no _ or spaces)")
+        c[k] = sorted(set(words), key=words.index)
+    lines = text.splitlines()
+    block = ["classify:"] + ["  " + l for l in yaml.safe_dump(c, sort_keys=False, default_flow_style=None, width=1000).splitlines()]
+    start = next((i for i, l in enumerate(lines) if re.match(r"^classify:", l)), None)
+    if start is None:
+        lines += [""] + block
+    else:
+        end = start + 1
+        while end < len(lines) and lines[end].startswith((" ", "\t")):
+            end += 1
+        lines[start:end] = block
+    new = "\n".join(lines) + "\n"
+    if ((yaml.safe_load(new) or {}).get("classify") or {}) != c:
+        raise ValueError("config.yaml: could not set classify: edit it below")
+    if p.exists():
+        p.with_suffix(".yaml.bak").write_text(text)
+    p.write_text(new)
+
 
 def set_understand(path: str | Path, values: dict) -> None:
     """config.yaml's understand: block, with the given keys set (the others it holds are kept); config.yaml.bak keeps

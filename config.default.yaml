@@ -27,6 +27,12 @@ understand: {}
 #    patient: [PERSON, PATIENT, MRN, MEMBER]
 #    visit: [ENCOUNTER, VISIT, ADMISSION]
 
+# Classify: a word of a column name that says it holds codes (STATUS_CD, ENCOUNTER_TYPE). A column with such a word,
+# few distinct values and none written like a person's name is a code, not PHI. Add the words of your database on the
+# Config page (one word each, letters and digits).
+classify:
+  code_words: [CD, CODE, TYPE, STATUS, FLAG, IND, CATEGORY, CLASS, LEVEL, UNIT, MODE]
+
 # Profile: a table with more rows than sample_rows is profiled on a sample of about that many rows (the counts are then
 # estimates); 0 = never sample (every row counted, slower on big tables). The head (most frequent values) is always
 # read; tail (least frequent values) and longest (longest values of text columns) are read too unless set false.

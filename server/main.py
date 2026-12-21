@@ -93,6 +93,7 @@ def get_config():
     return {"path": c["_path"], "home": c["_home"], "work_dir": c["work_dir"], "lake_dir": c["lake_dir"],
             "runs_dir": c["runs_dir"], "python": c["python"], "check": C.check(c), "scope": c.get("scope") or {}, "profile": c["profile"],
             "understand": {"max_pairs": UN.store.settings(c)["max_pairs"]},
+            "classify": {"code_words": C.code_words(c), "default_code_words": C.CODE_WORDS},
             "license": {"path": str(lic), "present": lic.exists(), "keys": lic_keys},
             "connection": {"path": c["connection"], "names": _secret_names(Path(c["connection"]))},
             "shift": {"path": c["shift"], "present": Path(c["shift"]).exists()}, "source": _source(c),
@@ -185,6 +186,16 @@ def put_understand(body: dict = Body(...)):
     """{max_pairs: n}: the Find relations settings, written into config.yaml understand:"""
     try:
         C.set_understand(cfg()["_path"], body)
+    except (ValueError, TypeError) as e:
+        bad(e)
+    return get_config()
+
+
+@app.put("/api/config/classify")
+def put_classify(body: dict = Body(...)):
+    """{code_words: [...]}: the Classify settings, written into config.yaml classify:"""
+    try:
+        C.set_classify(cfg()["_path"], body)
     except (ValueError, TypeError) as e:
         bad(e)
     return get_config()

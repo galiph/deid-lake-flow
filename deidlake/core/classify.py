@@ -258,8 +258,58 @@ def value_evidence(r):
     return None, ""
 
 
-def decide(r, comment="", tail=None):
-    """One profile row (and its column comment, its tail values) -> (proposed, confidence, status, source, reason)."""
+# Codes. CODE_WORDS: a word of the column name (between underscores) that says it holds codes; config.yaml
+# classify.code_words sets them (classify(code_words=...)). A text column with few distinct values is a code when its
+# name has such a word, or when its values are written like codes (digits, capitals only, punctuation, or a phrase of
+# three words or more), and in both cases none of the values seen (head, tail, longest) is written like a person's
+# name: "Aaaa Aaaa", "Aaaa, Aaaa", "Aaaa A. Aaaa". A title-case phrase of category words ("Not Started", "In Progress")
+# is not a name.
+CODE_WORDS = {"CD", "CODE", "TYPE", "STATUS", "FLAG", "IND", "CATEGORY", "CLASS", "LEVEL", "UNIT", "MODE"}
+LONG_CODE = 40          # with a code word in the name, a column of up to HIGH_CARD values this long at most is a code list
+CATEGORY_WORDS = set("""NOT IN ON OFF OF AND OR NO YES OUT OTHER UNKNOWN NONE PENDING ACTIVE INACTIVE COMPLETE COMPLETED
+CLOSED OPEN NEW STARTED PROGRESS CANCELLED CANCELED APPROVED DENIED REVIEW DRAFT FINAL STANDARD PRIMARY SECONDARY HIGH
+LOW MEDIUM FEMALE MALE ONLY ALL SENT RECEIVED SCHEDULED MISSED DONE NEEDED REQUIRED OPTIONAL TO BE FOR AT BY THE A
+ON HOLD WITHDRAWN ELIGIBLE INELIGIBLE CONSENTED ENROLLED SCREENING FOLLOW UP OFF STUDY TREATMENT""".split())
+_NAME_LIKE = re.compile(r"[A-Z][a-z]+(?:['-][A-Z][a-z]+)?,? (?:[A-Z]\.? )*[A-Z][a-z]+(?:['-][A-Z][a-z]+)?\.?")
+
+
+def code_word(column):
+    """the code word of the column name (STATUS of VISIT_STATUS_CD), or None"""
+    return next((w for w in column.upper().split("_") if w in CODE_WORDS), None)
+
+
+def _values(r, tail=None, longest=None):
+    """the values of the column the profile saw: head, tail, longest (strings, no empty ones)"""
+    vals = [v for v, _ in json.loads(r.get("top") or "[]")] + [x[0] for x in (tail or [])] + [x[0] for x in (longest or [])]
+    return sorted({str(v).strip() for v in vals if v is not None and str(v).strip()})
+
+
+def name_like(values):
+    """the values written like a person's name (two or three title-case words, not category words)"""
+    return [v for v in values if _NAME_LIKE.fullmatch(v) and not {w.strip(".,").upper() for w in v.split()} & CATEGORY_WORDS]
+
+
+def _code_shaped(v):
+    """a value written like a code: it has a digit, no lowercase letter, punctuation other than - ' . , or 3+ words"""
+    return bool(re.search(r"\d", v)) or not re.search(r"[a-z]", v) or bool(re.search(r"[^\w\s'.,-]", v)) or len(v.split()) >= 3
+
+
+def is_code(r, tail=None, longest=None):
+    """why the column is a code (its name, or how its values are written), or "" when it may hold names"""
+    vals = _values(r, tail, longest)
+    if not vals or name_like(vals):
+        return ""
+    w = code_word(r["column"])
+    if w:
+        return f"the name says a code ({w}) and none of the {len(vals)} values seen is written like a person's name"
+    if all(_code_shaped(v) for v in vals):
+        return f"all {len(vals)} values seen are written like codes (digits, capitals, punctuation or phrases)"
+    return ""
+
+
+def decide(r, comment="", tail=None, longest=None):
+    """One profile row (and its column comment, its tail values, its longest values) -> (proposed, confidence, status,
+    source, reason)."""
     if r.get("non_null") is None:    # the profile query of this column failed: a person decides
         name, _ = name_rule(r["column"])
         return name, 0.3, "review", "unknown", "could not be profiled (the query failed)"
@@ -356,7 +406,16 @@ def decide(r, comment="", tail=None):
             return "", 0.85, "auto", "value", f"{distinct} short codes"
         if kind == "safe":
             return "", 0.8, "auto", "comment+value", f"{distinct} distinct values; comment mentions '{word}'"
-        return "", 0.4, "review", "value", f"only {distinct} distinct values: check that they are not names"
+        code = is_code(r, tail, longest)
+        if code:
+            return "", 0.85, "auto", "name+value" if code_word(r["column"]) else "value", f"{distinct} distinct values; {code}"
+        people = name_like(_values(r, tail, longest))
+        return "", 0.4, "review", "value", (f"only {distinct} distinct values: {len(people)} of the values seen are written like a person's name"
+                                             if people else f"only {distinct} distinct values: check that they are not names")
+    if dtype == "TEXT" and distinct <= HIGH_CARD and code_word(r["column"]) and (r.get("len_max") or 0) <= LONG_CODE:
+        code = is_code(r, tail, longest)
+        if code:
+            return "", 0.8, "auto", "name+value", f"{distinct:,} distinct values; {code}"
     return "", 0.3, "review", "unknown", f"type {dtype}, no rule matches"
 
 
@@ -407,6 +466,9 @@ def _empty_tables(work_dir, rows, comments, databases, keep):
                 proposed, why = ("date" if dtype == "DATE" else "timestamp"), f"type {dtype}"
             conf, status, source = 0.4, "review", "name" if proposed else "unknown"
             reason = "no rows in this copy, so no values to look at: " + (why if proposed else "choose by the name")
+            if not proposed and code_word(c["column"]):
+                conf, status, source = 0.7, "auto", "name"
+                reason = f"no rows in this copy; the name says a code ({code_word(c['column'])})"
         out.append({"database": c["database"], "schema": c["schema"], "table": c["table"], "column": c["column"],
                     "data_type": dtype, "scanned": 0, "distinct": 0, "null_pct": None, "proposed": proposed,
                     "confidence": conf, "status": status, "source": source, "reason": reason,
@@ -415,10 +477,33 @@ def _empty_tables(work_dir, rows, comments, databases, keep):
     return out
 
 
-def _read_tail(work_dir, r):
-    """{column: [[value, count], ...]} of a table's least frequent values (deidlake/understand/rare.py), or {}"""
+def _few_values(rows):
+    """
+    A column with too few values to decide (fewer than MIN_VALUES) takes the decision of the same column name in other
+    tables, where it was decided from enough values without a person ("auto"); else a code word in its name makes it a
+    code. Changes the rows in place.
+    """
+    seen = defaultdict(Counter)
+    for r in rows:
+        if r["status"] == "auto" and r["source"] not in ("name",):
+            seen[r["column"]][r["proposed"]] += 1
+    for r in rows:
+        if not (r["status"] == "review" and r["source"] == "unknown" and r["reason"].endswith("too little to decide")):
+            continue
+        if seen[r["column"]]:
+            (proposed, n), = seen[r["column"]].most_common(1)
+            r.update(proposed=proposed, confidence=0.7, status="auto", source="name",
+                     reason=f"{r['reason'].split(':')[0]} here; the same column in {n} other table(s) is {proposed or 'none'}")
+        elif code_word(r["column"]) and not name_rule(r["column"])[0]:
+            r.update(proposed="", confidence=0.7, status="auto", source="name",
+                     reason=f"{r['reason'].split(':')[0]} here; the name says a code ({code_word(r['column'])})")
+
+
+def _read_tail(work_dir, r, kind="tail"):
+    """{column: [[value, count, ...], ...]} of a table's least frequent values (kind tail) or longest values (kind
+    longest), from deidlake/understand/rare.py, or {}"""
     safe = lambda name: re.sub(r"[^A-Za-z0-9_.$-]", "_", name)
-    path = os.path.join(work_dir, "tail", safe(r["database"]), safe(r["schema"]), safe(r["table"]) + ".json")
+    path = os.path.join(work_dir, kind, safe(r["database"]), safe(r["schema"]), safe(r["table"]) + ".json")
     try:
         with open(path) as f:
             return json.load(f)
@@ -487,14 +572,17 @@ def _relation_counts(rows, evidence):
     return {k: dict(v.most_common(4)) for k, v in sorted(out.items(), key=lambda kv: -sum(kv[1].values()))}
 
 
-def classify(work_dir=WORK_DIR, databases=None, schemas=None, relation_evidence=None):
+def classify(work_dir=WORK_DIR, databases=None, schemas=None, relation_evidence=None, code_words=None):
     """
     Classify every profiled column that matches the filters and write the review file.
     schemas is a list of schema names or {schema: [tables]}, as in discover().
     relation_evidence: {(database, schema, table, column): {"kind", "why"}} from deidlake/understand/colevidence.py.
+    code_words: the words of a column name that say it holds codes (config.yaml classify.code_words), else CODE_WORDS.
     Returns the rows (list of dicts). Prints counts only, no names and no values.
     """
-    global LEARNED
+    global LEARNED, CODE_WORDS
+    if code_words is not None:
+        CODE_WORDS = {str(w).upper() for w in code_words}
     rows, comments, keep = [], _comments(work_dir), selector(schemas)
     profiled = []
     recounts = {}    # columns counted again on the whole table (review.recount()): their numbers replace the sample's
@@ -513,20 +601,21 @@ def classify(work_dir=WORK_DIR, databases=None, schemas=None, relation_evidence=
             profiled.append(r)
     # this copy's own stand-ins, from every profile in scope: a value that fills PHI-named columns in several tables
     LEARNED = masking.learn([r for r in profiled if r.get("non_null") is not None], lambda c: name_rule(c)[0])
-    tails = {}
+    tails, longs = {}, {}
     for r in profiled:
         key = (r["database"], r["schema"], r["table"])
         if key not in tails:
-            tails[key] = _read_tail(work_dir, r)
+            tails[key], longs[key] = _read_tail(work_dir, r), _read_tail(work_dir, r, "longest")
         tail = tails[key].get(r["column"])
         comment = comments.get(key + (r["column"],), "")
-        first = decide(r, comment, tail)
+        first = decide(r, comment, tail, longs[key].get(r["column"]))
         proposed, conf, status, source, reason = by_relation(first, (relation_evidence or {}).get(key + (r["column"],)))
         rows.append({**{k: r[k] for k in FIELDS[:6]}, "distinct": r.get("distinct"),
                      "null_pct": round(100 * (1 - r["non_null"] / r["scanned"]), 1) if r["scanned"] and r["non_null"] is not None else None,
                      "proposed": proposed, "confidence": conf, "status": status,
                      "source": source, "reason": reason, "comment": comment, "evidence": evidence(r, tail),
                      "_before": f"{first[0] or 'none'}/{first[2]}"})
+    _few_values(rows)
     _consistency(rows)
     rows += _empty_tables(work_dir, rows, comments, databases, keep)    # after the consistency check: they have no values to compare
 

@@ -11,6 +11,8 @@ rel = colevidence.for_classify(cfg)
 print(f"relations: what {len(rel)} columns point to (or are pointed to by)" if rel else "relations: none yet (run Find relations)")
 if colevidence.SUMMARY:
     print(colevidence.SUMMARY)
-rows = classify.classify(schemas=scope_of(cfg, P), relation_evidence=rel)
+from deidlake import config as C  # noqa: E402
+
+rows = classify.classify(schemas=scope_of(cfg, P), relation_evidence=rel, code_words=C.code_words(cfg))
 review.export()
 say("classify")(f"{len(rows)} columns, {sum(r['status'] == 'review' for r in rows)} to review")

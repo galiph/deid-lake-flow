@@ -78,6 +78,7 @@ export function ConfigPage() {
         </Panel>
         <ProfileSettings />
         <RelationsSettings />
+        <ClassifySettings />
         <MachineCheck />
         <Panel fold title="Paths">
           <table className="grid small"><tbody>
@@ -169,6 +170,39 @@ function SparkNlpPanel() {
         <JobLine j={j} open={openJob === j.name} onOpen={() => setOpenJob(openJob === j.name ? null : j.name)} />
         {openJob === j.name && <JobView name={j.name} inline />}
       </div>)}
+    </Panel>
+  );
+}
+
+/** Classify: the words of a column name that say it holds codes (config.yaml classify.code_words) */
+function ClassifySettings() {
+  const { cfg, reloadCfg, toast } = useApp();
+  const cur = cfg?.classify?.code_words ?? [];
+  const defaults = cfg?.classify?.default_code_words ?? [];
+  const [words, setWords] = useState<string[]>(cur);
+  const [add, setAdd] = useState("");
+  useEffect(() => setWords(cur), [cur.join(",")]);
+  const changed = words.join(",") !== cur.join(",");
+  const parts = add.toUpperCase().split(/[\s,;]+/).filter(Boolean);
+  const bad = parts.filter((w) => !/^[A-Z0-9]+$/.test(w));
+  const addWords = () => { if (!bad.length) { setWords([...words, ...parts.filter((w) => !words.includes(w))]); setAdd(""); } };
+  const save = (w: string[]) => api.setClassify({ code_words: w }).then(() => { toast(`Classify: ${w.length} code words`, "ok"); reloadCfg(); })
+    .catch((e) => toast(e.message, "err"));
+  return (
+    <Panel fold title="Classify" right={<span className="muted small">{cur.length} code words</span>}>
+      <p className="muted small">A word of a column name that says the column holds codes (STATUS_CD, ENCOUNTER_TYPE). A text column with
+        such a word, few distinct values and none written like a person's name is a code, not PHI. The words are read as whole parts
+        of the name between underscores. Classify reads them on its next run.</p>
+      <div className="chips">{words.map((w) => <span key={w} className="chip chosen">{w}
+        <button className="x" title="remove" onClick={() => setWords(words.filter((x) => x !== w))}>×</button></span>)}</div>
+      <div className="rowbtns wrap">
+        <input value={add} placeholder="add words: TYP, STS, ..." onChange={(e) => setAdd(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addWords()} style={{ width: 240 }} />
+        <button className="btn small" disabled={!parts.length || bad.length > 0} onClick={addWords}>Add</button>
+        <button className="btn primary small" disabled={!changed} onClick={() => save(words)}>Save</button>
+        {changed && <button className="btn small" onClick={() => setWords(cur)}>Undo</button>}
+        {defaults.join(",") !== cur.join(",") && <button className="btn small" onClick={() => setWords(defaults)}>Back to the defaults</button>}
+      </div>
+      {bad.length > 0 && <div className="warn small">Letters and digits only, one word each: {bad.join(", ")}</div>}
     </Panel>
   );
 }
