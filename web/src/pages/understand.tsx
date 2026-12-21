@@ -158,7 +158,6 @@ function RootCompare({ which, g, act }: { which: "patient" | "visit"; g: NonNull
   const group: Record<string, string[]> = Object.fromEntries(cands.map((c) => [c.table, [c.table, ...((c.table === r.current?.table ? r.twins : c.twins) || [])]]));
   const keys = new Set(Object.values(group).flat());
   const patientKeys = new Set([patient, ...(g.roots.patient.twins || [])].filter(Boolean) as string[]);
-  const maxIn = Math.max(0, ...cands.map((c) => pointing(byKey[c.table]).size));
   // what a table points to, without itself and its copies in other schemas (the same table name)
   const parents = (t: UTable) => t.parents.filter((p) => p !== t.key && short(p) !== t.table);
   // a patient may point to code lists and small reference tables (its organisation, its site): at most a tenth of its rows
@@ -169,6 +168,7 @@ function RootCompare({ which, g, act }: { which: "patient" | "visit"; g: NonNull
   const mine = (t: UTable) => new Set(group[t.key] || [t.key]);
   const pointing = (t: UTable) => new Set([...mine(t)].flatMap((k) => byKey[k]?.children || []).filter((k) => !mine(t).has(k)));
   const rows = (t: UTable) => t.rows == null ? "?" : num(t.rows);
+  const maxIn = Math.max(0, ...cands.map((c) => pointing(byKey[c.table]).size));
   const checks: Check[] = which === "patient" ? [
     { label: "person columns", hint: "a patient table holds names, phones, ZIP codes, birth dates: 2 or more",
       value: (t) => `${t.person.length}`, ok: (t) => t.person.length >= 2 },

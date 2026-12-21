@@ -1,5 +1,5 @@
 import { UpdateButton } from "./components/update";
-import { useCallback, useEffect, useState } from "react";
+import { Component, type ReactNode, useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { ConfigPage } from "./pages/config";
 import { ExplorePage } from "./pages/explore";
@@ -72,11 +72,23 @@ export function App() {
           <UpdateButton />
           <span className="meterx">{sys ? `${sys.host} · CPU ${sys.cpu_pct.toFixed(0)}% · RAM ${sys.ram_used_gb}/${sys.ram_total_gb} GB` : ""}</span>
         </div>
-        <main>{body}</main>
+        <main><PageGuard key={location.hash}>{body}</PageGuard></main>
       </div>
       <div className="toasts">{toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.msg}</div>)}</div>
     </AppCtx.Provider>
   );
+}
+
+/** a page that fails to draw shows the error instead of stopping the whole app (the menu keeps working) */
+class PageGuard extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) { return { error }; }
+  componentDidCatch(error: Error) { console.error(error); }
+  render() {
+    const e = this.state.error;
+    return e ? <div className="weaknote"><b>This page failed to draw.</b> Please send this line: <code>{e.name}: {e.message}</code>
+      <div className="small"><a onClick={() => this.setState({ error: null })}>try again</a></div></div> : this.props.children;
+  }
 }
 
 /** the pipeline this browser works on; every page shows that one's scope and results */
