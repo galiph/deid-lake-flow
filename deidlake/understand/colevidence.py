@@ -88,4 +88,26 @@ def for_classify(cfg: dict) -> dict:
         p = info.get(store.tkey(*parent[:3])) or {}
         if parent not in out and p.get("role") != "lookup" and not R.audit(tuple(r["child"]), parent):
             out[parent] = {"kind": "key", "why": f"the key of {parent[2]}: other tables point to it"}
+    global SUMMARY
+    SUMMARY = _summary(g, roots, rels)
     return out
+
+
+SUMMARY = ""    # the roots and what points to them, counts only (no names): the classify log prints it
+
+
+def _summary(g: dict, roots: dict, rels: list) -> str:
+    parts = []
+    for w in ("patient", "visit"):
+        t, c = roots[w].get("table"), roots[w].get("column")
+        if not t:
+            parts.append(f"{w}: none")
+            continue
+        group = {t, *roots[w].get("twins", [])}
+        to = [r for r in rels if store.tkey(*r["parent"][:3]) in group and store.tkey(*r["child"][:3]) not in group
+              and not R.audit(tuple(r["child"]), tuple(r["parent"]))]
+        key = sum(r["parent"][3] == c for r in to)
+        said = "chosen" if (g["roots"][w] or {}).get("chosen") else "suggested"
+        parts.append(f"{w} ({said}, +{len(group) - 1} twin{'s' if len(group) != 2 else ''}): {len(to)} columns point to it "
+                     f"(to its key: {key}, to other columns: {len(to) - key})")
+    return "roots: " + "; ".join(parts)

@@ -464,6 +464,19 @@ def by_relation(decision, ev):
     return "id", 0.5, "review", "relation", why + (": a staff column?" if kind == "staff" else ": whose identifier?")
 
 
+def _pattern(reason):
+    """a reason without its numbers, quoted values and column names: the kind of reason"""
+    p = re.sub(r"'[^']*'", "'…'", reason or "")
+    p = re.sub(r"\b[A-Z][A-Z0-9]*(?:[_.][A-Z0-9]+)+\b", "NAME", p)       # column and table names (types such as TEXT stay)
+    p = re.sub(r"\d[\d,.]*%?", "N", p)
+    return p.split(";")[0][:80]
+
+
+def reason_patterns(rows, top=12):
+    """{"source: kind of reason": count} of the review columns, most common first (counts only, no names)"""
+    return dict(Counter(f"{r['source']}: {_pattern(r['reason'])}" for r in rows).most_common(top))
+
+
 def _relation_counts(rows, evidence):
     """{kind: {before -> after}} of the columns the relations speak about"""
     out = defaultdict(Counter)
@@ -532,6 +545,7 @@ def classify(work_dir=WORK_DIR, databases=None, schemas=None, relation_evidence=
           f"({len({r['column'] for r in review})} distinct column names)")
     print("auto, by entity   :", dict(Counter(r["proposed"] or "none" for r in rows if r["status"] == "auto").most_common()))
     print("review, by source :", dict(Counter(r["source"] for r in review).most_common()))
+    print("review, by reason :", reason_patterns(review))
     if relation_evidence is not None:
         by_rel = [r for r in rows if r["source"] == "relation"]
         print(f"decided by the relations: {len(by_rel)} columns", dict(Counter(f"{r['proposed'] or 'none'}/{r['status']}" for r in by_rel).most_common()))
