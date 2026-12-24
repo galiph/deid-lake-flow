@@ -30,3 +30,16 @@ def test_the_log_is_quiet_and_scope_skips_empty_tables(tmp_path, monkeypatch, ca
     out = {}
     parse(text.splitlines() + ["[llm] 2 columns asked: {'none': 1}"], {}, out)
     assert out["progress"]["done"] == 2 and out["result"].startswith("2 columns asked")
+
+
+def test_a_few_columns_come_from_different_tables(tmp_path, monkeypatch):
+    run = load(tmp_path, monkeypatch)
+
+    def item(column, *tables, **kw):
+        return {"column": column, "status": "review", "decision": "",
+                "tables": [{"database": "MY_DB", "schema": "MY_SCHEMA", "table": t} for t in tables], **kw}
+
+    items = [item("A1", "A"), item("A2", "A"), item("A3", "A", "B"), item("DONE", "C"), item("C1", "C"), item("AUTO", "D", status="auto"),
+             item("OUT", "E"), item("B1", "B")]
+    order = [it["column"] for it in run.spread(items, lambda s, t, d: t != "E", {"DONE"})]
+    assert order[:5] == ["A1", "A3", "C1", "A2", "B1"] and set(order[5:]) == {"DONE", "AUTO", "OUT"}

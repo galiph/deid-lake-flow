@@ -5,7 +5,7 @@ order: 15
 spark: true
 fields:
   - {key: scope, label: "tables (none ticked = the whole scope)", type: scope, default: ""}
-  - {key: limit, label: "ask at most this many columns (empty = all; try 5 first)", type: int, default: ""}
+  - {key: limit, label: "ask at most this many columns in total, from as many tables as it can (empty = all; try 20 first)", type: int, default: ""}
   - {key: restart, label: ask again the columns it answered before, type: bool, default: false}
 blurb: >
   Optional, after Classify: a medical language model on this machine (John Snow Labs, about 14 GB, downloaded on the first

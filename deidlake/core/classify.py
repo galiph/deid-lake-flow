@@ -597,18 +597,29 @@ def guard_counts(counts, labels):
 GUARD_BANDS = ("50% or more", "20-50%", "under 20%", "0%")
 
 
-NO_NAMES_MIN = 5       # values a column must show at least before "nothing suspected" counts
-NO_NAMES_SEEN = 0.9    # ... and the share of its distinct values that were seen
+NO_NAMES_MIN = 5       # with fewer values than this all of them must be seen, and none written like a person's name
+NO_NAMES_SEEN = 0.9    # else this share of the distinct values must be seen
 
 
-def _no_names(r, c):
-    """Is it "none" because PHI Guard suspects nothing? Only for a column of few distinct values, (nearly) all of them seen,
-    that waits because they might be names; never for long texts (a sample proves nothing there), nor when the name says a
-    person (PHYSICIAN, USER, ...) or the same name has another entity in other tables."""
-    return (r["source"] == "value" and not r["proposed"] and r["distinct"] and r["distinct"] <= LOW_CARD
-            and not c["phi"] and not c["unsure"] and c["n"] >= max(NO_NAMES_MIN, NO_NAMES_SEEN * r["distinct"])
-            and not {w.lower().rstrip("s") for w in r["column"].split("_")} & {w.rstrip("s") for w in PERSON_WORDS}
-            and "; other tables" not in r["reason"])
+def _no_names(r, c, values):
+    """
+    PHI Guard suspects nothing in a column of few distinct values that waits because they might be names: "" when it is
+    "none" for that, else why it still waits. Never asked for long texts: a sample proves nothing there.
+    """
+    distinct = r["distinct"] - (r.get("_blank") or 0)    # an empty text counts as a value there, not here
+    if c["unsure"]:
+        return "the model did not decide on some values"
+    if {w.lower().rstrip("s") for w in r["column"].split("_")} & {w.rstrip("s") for w in PERSON_WORDS}:
+        return "the name says a person"
+    if r["proposed"] or "; other tables" in r["reason"]:
+        return "another entity proposed, here or in other tables"
+    if distinct < 2:
+        return "one value only"
+    if c["n"] < (distinct if distinct < NO_NAMES_MIN else NO_NAMES_SEEN * distinct):
+        return "not all values seen"
+    if distinct < NO_NAMES_MIN and name_like(values):
+        return "under 5 values, some written like a name"
+    return ""
 
 
 def _band(c):
@@ -647,7 +658,7 @@ def _guard(rows, counts_of, text_check):
     labels = text_check(sorted({v for r in asked + controls["names"] + controls["codes"] for v in seen(r)}))
     if not labels:
         return []
-    bands, every, suspects, cleared = defaultdict(Counter), [], [], 0
+    bands, every, suspects, cleared, waits = defaultdict(Counter), [], [], 0, Counter()
     in_order = lambda c: {b: c[b] for b in GUARD_BANDS if c[b]}
 
     def total(counts):
@@ -663,14 +674,19 @@ def _guard(rows, counts_of, text_check):
         suspects.append((r, [v for v in seen(r) if labels.get(v) == "PHI_PRESENT"]))
         r["reason"] += (f"; PHI Guard suspects {c['phi']} of {c['n']} values, {c['rare_phi']} of {c['rare']} rare ones"
                         + (f", {c['unsure']} not decided" if c["unsure"] else ""))
-        if _no_names(r, c):
-            r.update(status="auto", confidence=0.7, source="PHI Guard")
-            cleared += 1
+        if r["source"] == "value" and r["distinct"] and r["distinct"] <= LOW_CARD and not c["phi"]:
+            why = _no_names(r, c, list(seen(r)))
+            if why:
+                waits[why] += 1
+            else:
+                r.update(status="auto", confidence=0.7, source="PHI Guard")
+                cleared += 1
     print(f"PHI Guard: {len(every)} text columns in review: {total(every)} (rare: in at most {RARE} rows)")
     print("  columns, by the share of their values it suspects:", in_order(sum(bands.values(), Counter())))
     for why, c in sorted(bands.items(), key=lambda kv: -sum(kv[1].values()))[:6]:
         print(f"    {why}: {in_order(c)}")
-    print(f"  nothing suspected in a column of few values, all seen: {cleared} columns -> none, automatic")
+    print(f"  nothing suspected in a column of few values: {cleared} columns -> none, automatic; {sum(waits.values())} still wait"
+          + (f": {dict(waits.most_common())}" if waits else ""))
     for kind, rs in controls.items():
         counts = [c for c in (guard_counts(seen(r), labels) for r in rs) if c["n"]]
         print(f"  to compare, {len(counts)} columns already decided as {kind}: {total(counts)}; {in_order(Counter(map(_band, counts)))}")
@@ -752,6 +768,7 @@ def classify(work_dir=WORK_DIR, databases=None, schemas=None, relation_evidence=
                      "null_pct": round(100 * (1 - r["non_null"] / r["scanned"]), 1) if r["scanned"] and r["non_null"] is not None else None,
                      "proposed": proposed, "confidence": conf, "status": status,
                      "source": source, "reason": reason, "comment": comment, "evidence": evidence(r, tail),
+                     "_blank": sum(v is not None and not str(v).strip() for v, _ in json.loads(r.get("top") or "[]")),
                      "_before": f"{first[0] or 'none'}/{first[2]}"})
     _few_values(rows)
     _consistency(rows)

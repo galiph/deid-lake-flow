@@ -95,13 +95,17 @@ def test_review_reads_the_counts_back():
     assert review.guard_of(row("C")) is None
 
 
-def test_few_values_without_a_suspect_become_none():
+def test_few_values_without_a_suspect_become_none(capsys):
     words = ["Left Arm", "Right Arm", "Left Leg", "Right Leg", "Mild"]
-    base = dict(distinct=5)
-    out = run([row("BODY_AREA", **base), row("PHYSICIAN_PICK", **base), row("USERS_X", **base), row("FEW", distinct=3), row("PARTLY", distinct=9),
-               row("LONG", **base, source="unknown"), row("OTHERS", **base, reason="x; other tables: id x1"), row("UNSURE", distinct=6),
-               row("ONE_NAME", distinct=6)],
-              {**dict.fromkeys(["BODY_AREA", "PHYSICIAN_PICK", "USERS_X", "PARTLY", "LONG", "OTHERS"], words), "FEW": words[:3],
-               "UNSURE": words + ["?"], "ONE_NAME": words + [NAMES[0]]})
-    assert {c for c, r in out.items() if r["status"] == "auto"} == {"BODY_AREA"}
-    assert (out["BODY_AREA"]["proposed"], out["BODY_AREA"]["source"]) == ("", "PHI Guard")
+    cols = {"BODY_AREA": (5, words), "WITH_EMPTY": (6, words), "PHYSICIAN_PICK": (5, words), "USERS_X": (5, words), "PARTLY": (9, words),
+            "OTHERS": (5, words), "UNSURE": (6, words + ["?"]), "ONE_NAME": (6, words + [NAMES[0]]), "LONG": (5, words),
+            "ANSWER": (3, ["mild", "severe", "none"]), "TWO_NAMELIKE": (2, ["Paul Stone", "mild"]), "MISSED": (4, ["a", "b", "c"]), "ONE": (1, ["mild"])}
+    extra = {"OTHERS": {"reason": "x; other tables: id x1"}, "LONG": {"source": "unknown"}, "WITH_EMPTY": {"_blank": 1}}
+    out = run([row(c, distinct=n, **extra.get(c, {})) for c, (n, _) in cols.items()], {c: v for c, (_, v) in cols.items()})
+    assert {c for c, r in out.items() if r["status"] == "auto"} == {"BODY_AREA", "WITH_EMPTY", "ANSWER"}
+    assert (out["ANSWER"]["proposed"], out["ANSWER"]["source"]) == ("", "PHI Guard")
+    text = capsys.readouterr().out
+    assert "3 columns -> none, automatic; 8 still wait" in text
+    for why in ("'the name says a person': 2", "'not all values seen': 2", "'one value only': 1", "'under 5 values, some written like a name': 1",
+                "'the model did not decide on some values': 1", "'another entity proposed, here or in other tables': 1"):
+        assert why in text, why
