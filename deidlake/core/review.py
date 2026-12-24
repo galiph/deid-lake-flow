@@ -241,6 +241,16 @@ def _kind(r):
     return re.sub(r"\d[\d,]*%?", "N", r["reason"].split("; other tables")[0])
 
 
+_GUARD = re.compile(r"PHI Guard: PHI in (\d+) of (\d+) rare values, (\d+) of all (\d+) seen")    # written by classify._guard
+
+
+def guard_of(r):
+    """What PHI Guard said of the column in one table: [rare values with PHI, rare values, values with PHI, values seen],
+    or None when it was not asked."""
+    m = _GUARD.search(r["reason"] or "")
+    return [int(x) for x in m.groups()] if m else None
+
+
 def _shown_reason(rs):
     """The first table's reason with its real numbers; when there are more tables, say which one it is."""
     reason = rs[0]["reason"].split("; other tables")[0]
@@ -814,6 +824,7 @@ def catalog(work_dir=WORK_DIR, profiles=None):
             "proposals": {tables[_key(r)[:3]]: r["proposed"] or "none" for r in rs},    # per table: what the rules propose there    # per table: the entity it has now (None = undecided)
             "evidence": [r.get("evidence") or "" for r in rs],
             "outliers": [odd(r) for r in rs],
+            "guard": [guard_of(r) for r in rs],    # per table: PHI Guard's counts (None = not asked)
             "policy": [client_policy_of(policy, r) for r in rs],
             "run_problem": [run_problems.get(_key(r)[:3] + (r["column"],), "") for r in rs],    # per table: what the last Run of it found    # per table: masked on purpose by the client ("" = not listed)    # per table, in the order of "tables"; -1 = no tail to check yet
             "conflict": any(k not in WARNINGS for k in problems.get(column, [])), "issues": problems.get(column, []), "related": len(linked[column])})    # per table, in the order of "tables"; "" = classified before it was kept

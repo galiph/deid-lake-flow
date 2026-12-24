@@ -28,11 +28,13 @@ export interface System { host: string; cpus: number; cpu_pct: number; ram_used_
 
 export interface TableRef { database: string; schema: string; table: string }
 /** one column name of the review, over all the tables it is in (review.catalog in the core) */
+/** PHI Guard in one table: rare values with PHI, rare values, values with PHI, values seen */
+export type Guard = [number, number, number, number];
 export interface Item {
   column: string; status: "review" | "auto"; decision: string; by: string; proposed: string; reason: string; source: string;
   comment: string; type: string; distinct: number; distinct_floor: boolean; tables: number[]; gold_tables: number[];
   approved_tables: number[]; approved: string | null; approved_as: Record<string, string>; now_as: Record<string, string | null>;
-  proposals: Record<string, string>; evidence: string[]; outliers: number[]; policy: string[]; run_problem?: string[]; conflict: boolean; issues: string[];
+  proposals: Record<string, string>; evidence: string[]; outliers: number[]; guard?: (Guard | null)[]; policy: string[]; run_problem?: string[]; conflict: boolean; issues: string[];
   related: number; suggest: { llm?: { entity: string; confidence: number; reason: string }; learned?: { entity: string; p: number }; gold?: { entity: string; tables: number; mixed?: boolean } };
 }
 export interface Items { tables: TableRef[]; items: Item[]; waiting: [string, string][]; entities: string[]; empty?: boolean;

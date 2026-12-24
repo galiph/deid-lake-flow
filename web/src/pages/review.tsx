@@ -3,7 +3,7 @@
 // and one line per table. A decision is made per column name and holds in every table, unless a table or schema is
 // chosen: then it goes to those tables only. Ported from the original tool's review app.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, type Detail, type Item, type Items, type TableRef } from "../api";
+import { api, type Detail, type Guard, type Item, type Items, type TableRef } from "../api";
 import { Chip, Meter } from "../components/ui";
 import { HUE, num, useApp } from "../util";
 
@@ -33,6 +33,22 @@ function Grip({ onDrag }: { onDrag: (dx: number) => void }) {
   };
   return <div className="grip" onPointerDown={down} title="drag to change the width" />;
 }
+
+// PHI Guard: the share of the rare values (seen in at most 2 rows) it says hold PHI; -1 = no rare values to tell from
+const phiShare = (g: Guard) => (g[1] ? g[0] / g[1] : -1);
+const PHI_BANDS = ["50% or more", "20-50%", "under 20%", "0%", "no rare values"];
+const phiBand = (g: Guard) => { const s = phiShare(g); return PHI_BANDS[s < 0 ? 4 : s === 0 ? 3 : s < 0.2 ? 2 : s < 0.5 ? 1 : 0]; };
+const phiPct = (g: Guard) => { const s = phiShare(g); return s < 0 ? "–" : s > 0 && s < 0.01 ? "<1%" : `${Math.floor(100 * s)}%`; };
+const phiWords = (g: Guard) => `PHI in ${num(g[0])} of ${num(g[1])} rare values, ${num(g[2])} of all ${num(g[3])} seen`;
+/** the table (of those in view) where PHI Guard found the highest share, or null when it was not asked there */
+const phiTop = (it: Item, inView: (id: number) => boolean) => {
+  let top: { g: Guard; id: number } | null = null;
+  it.tables.forEach((id, i) => {
+    const g = it.guard?.[i];
+    if (g && inView(id) && (!top || phiShare(g) > phiShare(top.g) || (phiShare(g) === phiShare(top.g) && g[1] > top.g[1]))) top = { g, id };
+  });
+  return top as { g: Guard; id: number } | null;
+};
 
 const tkey = (t: TableRef) => `${t.database}.${t.schema}.${t.table}`;
 const skey = (t: TableRef) => `${t.database}.${t.schema}`;
@@ -99,10 +115,11 @@ export function ReviewPage() {
   const inTab = (it: Item) => tab === "all" || tabOf(it) === tab;
   // the filters above the list (as in the first app): per table values count in the tables in view
   const inViewOf = <T,>(it: Item, list: T[]) => it.tables.map((id, i) => [id, list[i]] as [number, T]).filter(([id]) => inView(id)).map(([, v]) => v);
-  const FACETS: { key: string; label: string; of: (it: Item) => string[] }[] = [
+  const FACETS: { key: string; label: string; of: (it: Item) => string[]; vals?: string[] }[] = [
     { key: "proposal", label: "rules propose", of: (it) => [...new Set(it.tables.filter(inView).map((id) => it.proposals[id] || "none"))] },
     { key: "now", label: "entity now", of: (it) => [entity(it) || "undecided"] },
     { key: "seen", label: "profile saw", of: (it) => [...new Set(inViewOf(it, it.evidence).map((e) => EVIDENCE[e] ?? (e || "not known")))] },
+    { key: "phi", label: "PHI Guard", of: (it) => { const p = phiTop(it, inView); return p ? [phiBand(p.g)] : []; }, vals: PHI_BANDS },
     { key: "source", label: "why", of: (it) => [it.source || "–"] },
     { key: "type", label: "data type", of: (it) => [it.type] },
     { key: "only", label: "show only", of: (it) => [it.conflict ? "conflicts" : "", approved(it) ? "approved" : "", byModel(it) && !approved(it) ? "decided by the model" : "",
@@ -116,6 +133,7 @@ export function ReviewPage() {
     name: (a, b) => a.column.localeCompare(b.column),
     tables: (a, b) => mine(b).length - mine(a).length,
     distinct: (a, b) => (b.distinct || 0) - (a.distinct || 0),
+    phi: (a, b) => { const p = phiTop(a, inView), q2 = phiTop(b, inView); return (q2 ? phiShare(q2.g) : -2) - (p ? phiShare(p.g) : -2) || (q2 ? q2.g[0] : 0) - (p ? p.g[0] : 0); },
   };
   const shown = items.filter((it) => inTable(it) && passes(it) && (!q || it.column.toUpperCase().includes(q.toUpperCase())) && (it.column === column || inTab(it)))
     .sort(ORDERS[f.order || "reason"] || ORDERS.reason);
@@ -246,7 +264,7 @@ export function ReviewPage() {
               <input type="search" placeholder="search columns" value={q} onChange={(e) => setQ(e.target.value)} />
               <button className={`btn small ${filterOpen || active.length ? "on" : ""}`} onClick={() => setFilterOpen(!filterOpen)}>Filter{active.length ? ` (${active.length})` : ""} {filterOpen ? "▴" : "▾"}</button>
               <select className="ordersel" value={f.order || ""} onChange={(e) => setFilter("order", e.target.value)} title="the order of the list">
-                <option value="">↕ reason</option><option value="name">↕ name</option><option value="tables">↕ most tables</option><option value="distinct">↕ most distinct</option>
+                <option value="">↕ reason</option><option value="name">↕ name</option><option value="tables">↕ most tables</option><option value="distinct">↕ most distinct</option><option value="phi">↕ highest PHI %</option>
               </select>
             </div>
             <div className="seg">{TABS.map(([k, label]) => {
@@ -257,7 +275,7 @@ export function ReviewPage() {
               {FACETS.map((x) => {
                 const counts: Record<string, number> = {};
                 for (const it of items) if (inTable(it) && passes(it, x.key) && (it.column === column || inTab(it))) for (const v of x.of(it)) counts[v] = (counts[v] || 0) + 1;
-                const vals = Object.entries(counts).sort((p, q2) => q2[1] - p[1]);
+                const vals = Object.entries(counts).sort((p, q2) => (x.vals ? x.vals.indexOf(p[0]) - x.vals.indexOf(q2[0]) : q2[1] - p[1]));
                 if (!vals.length) return null;
                 return <div key={x.key} className="facet"><span className="flabel">{x.label}</span>
                   <span className="fvals">{vals.map(([v, n]) => <button key={v} className={`fval ${f[x.key] === v ? "on" : ""}`}
@@ -276,7 +294,7 @@ export function ReviewPage() {
           <div className="list">
             {!shown.length && <div className="empty">{tab === "todo" ? "Nothing left to decide here." : "No columns."}</div>}
             {shown.map((it) => {
-              const e = entity(it);
+              const e = entity(it), phi = phiTop(it, inView);
               return <div key={it.column} className={`row ${it === current ? "pick" : ""} ${picks.has(it.column) ? "picked" : ""}`}
                 onClick={(ev) => {
                   if (ev.metaKey || ev.ctrlKey || ev.shiftKey) { const p = new Set(picks); p.has(it.column) ? p.delete(it.column) : p.add(it.column); setPicks(p); return; }
@@ -285,6 +303,7 @@ export function ReviewPage() {
                 <b>{it.column}
                   {it.conflict && <span className="weak">≠ {it.issues.find((k) => k !== "rules_ok" && k !== "mixed") || "related"}</span>}
                   {runProblem(it) && <span className="weak runbad" title={`the last Run on the Tables page: ${runProblem(it)}`}>{runProblem(it).split(": ")[0]}</span>}
+                  {phi && <span className={`phi ${phiShare(phi.g) >= 0.2 ? "high" : ""}`} title={`PHI Guard: ${phiWords(phi.g)}, in ${tables[phi.id].schema}.${tables[phi.id].table}`}>PHI {phiPct(phi.g)}</span>}
                   <span className="count tcount">{it.tables.length} tbl · {it.distinct_floor ? "≥" : ""}{num(it.distinct)} distinct</span>
                 </b>
                 <Chip entity={todo(it) ? null : e} approved={approved(it)} todo={todo(it)} title={todo(it) ? `proposed: ${it.proposed}` : byModel(it) ? "decided by the model" : undefined} />
@@ -325,7 +344,8 @@ function DetailView({ it, runProblem, d, tables, entities, table, schema, inView
   const tprop = table !== null ? it.proposals[table] || "none" : it.proposed;
   const props: Record<string, number> = {}, nows: Record<string, number> = {};
   for (const id of ids) { const p = it.proposals[id] || "none", n = it.now_as[id]; props[p] = (props[p] || 0) + 1; nows[n ?? "undecided"] = (nows[n ?? "undecided"] || 0) + 1; }
-  const s = it.suggest || {};
+  const s = it.suggest || {}, phi = phiTop(it, inView);
+  const guards = new Map(it.tables.map((id, i) => [id, it.guard?.[i] || null]));
   const where = table !== null ? `this table only (${tables[table].schema}.${tables[table].table})` : schema ? `the ${ids.length} table(s) of ${schema.split(".")[1]} only` : `every table (${it.tables.length})`;
   const idOf = (r: TableRef) => tables.findIndex((k) => tkey(k) === tkey(r));
   const odd: Record<string, string> = {};
@@ -342,6 +362,8 @@ function DetailView({ it, runProblem, d, tables, entities, table, schema, inView
             <button className="btn small" onClick={() => act({ action: "old_approvals", keep: false })}>Use my decision</button></span>}
         </div>))}
       <div className="why"><span>{it.status === "review" ? "In review: " : "Automatic: "}{it.reason}</span><span>→ proposal</span><Chip entity={it.proposed} /></div>
+      {phi && <div className="meta"><span className={`phi ${phiShare(phi.g) >= 0.2 ? "high" : ""}`}>PHI {phiPct(phi.g)}</span> PHI Guard: {phiWords(phi.g)}, in {tables[phi.id].schema}.{tables[phi.id].table}
+        {ids.filter((id) => guards.get(id)).length > 1 ? " (the highest of its tables)" : ""}. A hint: it often takes short codes for PHI.</div>}
       {(s.llm || s.learned || s.gold) && <div className="suggest">
         {s.gold && <span><span className="dim">earlier hand-made map</span> <Chip entity={s.gold.entity} onClick={() => decide(s.gold!.entity)} /></span>}
         {s.llm && <span><span className="dim">language model</span> <Chip entity={s.llm.entity} onClick={() => decide(s.llm!.entity)} /> <span className="dim">{Math.round(100 * s.llm.confidence)}% · {s.llm.reason}</span></span>}
@@ -385,7 +407,7 @@ function DetailView({ it, runProblem, d, tables, entities, table, schema, inView
         <div>{d.shapes.map(([sh, n]) => <span key={sh} className="shape">{sh.trim() === "" ? "(empty)" : sh} × {num(n)}</span>)}</div>
         <h3>Tables with this column <small>{it.approved_tables.length} of {it.tables.length} approved</small></h3>
         <div className="tablewrap"><table className="lines">
-          <thead><tr>{["table", "type", "rows", "null %", "distinct", "seen", "values look like", "proposal", "now (decision)", "approved"].map((h) => <th key={h}>{h}</th>)}</tr></thead>
+          <thead><tr>{["table", "type", "rows", "null %", "distinct", "seen", "values look like", ...(phi ? ["PHI Guard"] : []), "proposal", "now (decision)", "approved"].map((h) => <th key={h}>{h}</th>)}</tr></thead>
           <tbody>{d.tables.map((r) => {
             const id = idOf(r), done = it.approved_tables.includes(id), ae = it.approved_as[id] || it.approved || "none";
             return <tr key={tkey(r)} className={table === id ? "pick" : ""}>
@@ -394,6 +416,7 @@ function DetailView({ it, runProblem, d, tables, entities, table, schema, inView
               <td className="n">{+r.distinct ? num(r.distinct) : r.tail_n ? `≥${num(r.tail_n)}` : ""}</td>
               <td>{EVIDENCE[r.evidence] ?? r.evidence}</td>
               <td className="mono" title={r.example ? `most frequent value: ${r.example}` : undefined}>{(r.looks || []).map(([sh, p]) => `${sh.trim() === "" ? "(empty)" : sh} ${p}%`).join(" · ")}</td>
+              {phi && <td title={guards.get(id) ? phiWords(guards.get(id)!) : "not asked"}>{guards.get(id) ? phiPct(guards.get(id)!) : ""}</td>}
               <td><Chip entity={r.proposed || "none"} title={`${r.reason}\nclick: ${r.proposed || "none"} for this table only`} onClick={() => act({ action: "decide_table", table: tkey(r), decision: r.proposed || "none" })} /></td>
               <td>{r.now === null ? <Chip entity={null} /> : <><Chip entity={r.now} /><span className="count"> {FROM[r.from] || r.from}</span></>}
                 {r.from === "table" && <span className="link" title="back to the decision for every table" onClick={() => act({ action: "decide_table", table: tkey(r), decision: "" })}> ×</span>}</td>

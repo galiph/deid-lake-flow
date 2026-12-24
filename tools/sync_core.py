@@ -55,6 +55,17 @@ PATCHES = [
     ("rules", r'^(\s+)\("id", \{"MRN", [^}]*\}, None\),$', r'\1("id", {"MRN", "ACCOUNT", "EMPI", "NO"}, None),', re.M),
     ("review", r'^DOCUMENT_COLUMNS = .*$',
      'DOCUMENT_COLUMNS = "NOTE_TEXT, REPORT_TEXT"    # the columns that hold documents (set yours on the run page)', re.M),
+    # ---- PHI Guard's counts (written by our classify._guard) for the review page
+    ("review", r'^def _shown_reason\(rs\):$',
+     '_GUARD = re.compile(r"PHI Guard: PHI in (\\\\d+) of (\\\\d+) rare values, (\\\\d+) of all (\\\\d+) seen")    # written by classify._guard\n\n\n'
+     'def guard_of(r):\n'
+     '    """What PHI Guard said of the column in one table: [rare values with PHI, rare values, values with PHI, values seen],\n'
+     '    or None when it was not asked."""\n'
+     '    m = _GUARD.search(r["reason"] or "")\n'
+     '    return [int(x) for x in m.groups()] if m else None\n\n\n'
+     'def _shown_reason(rs):', re.M),
+    ("review", r'^(\s+)"outliers": \[odd\(r\) for r in rs\],$',
+     r'\g<0>\n\1"guard": [guard_of(r) for r in rs],    # per table: PHI Guard' "'" r's counts (None = not asked)', re.M),
     # ---- docstrings: no machine-specific paths
     (None, r'/home/[a-z0-9_-]+/deid_lake', '<app>/deidlake/core', 0),
     (None, r'/home/[a-z0-9_-]+/schemas', '<lake_dir>', 0),

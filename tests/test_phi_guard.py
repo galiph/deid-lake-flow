@@ -80,3 +80,11 @@ def test_switch_keeps_the_code_words(tmp_path):
     C.set_classify(p, {"phi_guard": False})
     d = yaml.safe_load(p.read_text())
     assert not C.phi_guard(d) and C.code_words(d) == ["CD", "STS"]
+
+
+def test_review_reads_the_counts_back():
+    """the Review page's percent comes from the reason _guard wrote, also after "; other tables" """
+    import review
+    out = run([row("A", reason="x; other tables: none x2"), row("B")], {"A": {**dict.fromkeys(NAMES, 1), "Mild": 1, "Seen often": 70}, "B": ["?", "Mild"]})
+    assert review.guard_of(out["A"]) == [5, 6, 6, 7] and review.guard_of(out["B"]) == [0, 2, 0, 2]
+    assert review.guard_of(row("C")) is None
