@@ -17,6 +17,6 @@ from deidlake.understand import phiguard  # noqa: E402
 check, why_not = phiguard.checker(cfg)
 if why_not:
     print(f"PHI Guard: {why_not}")
-rows = classify.classify(schemas=scope_of(cfg, P), relation_evidence=rel, code_words=C.code_words(cfg), text_check=check)
+rows = classify.classify(schemas=C.scope(cfg), only=scope_of(cfg, P) if P.get("scope") else None, relation_evidence=rel, code_words=C.code_words(cfg), text_check=check)
 review.export()
 say("classify")(f"{len(rows)} columns, {sum(r['status'] == 'review' for r in rows)} to review")

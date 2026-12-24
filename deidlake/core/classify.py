@@ -476,7 +476,6 @@ def _empty_tables(work_dir, rows, comments, databases, keep):
                     "data_type": dtype, "scanned": 0, "distinct": 0, "null_pct": None, "proposed": proposed,
                     "confidence": conf, "status": status, "source": source, "reason": reason,
                     "comment": comments.get(key + (c["column"],), ""), "evidence": "empty"})
-    print(f"{len(out)} columns of {len(empty)} tables with no rows in this copy: decided by the name (look again on the real data)")
     return out
 
 
@@ -661,19 +660,26 @@ def _relation_counts(rows, evidence):
     return {k: dict(v.most_common(4)) for k, v in sorted(out.items(), key=lambda kv: -sum(kv[1].values()))}
 
 
-def classify(work_dir=WORK_DIR, databases=None, schemas=None, relation_evidence=None, code_words=None, text_check=None):
+def classify(work_dir=WORK_DIR, databases=None, schemas=None, relation_evidence=None, code_words=None, text_check=None, only=None):
     """
     Classify every profiled column that matches the filters and write the review file.
     schemas is a list of schema names or {schema: [tables]}, as in discover().
     relation_evidence: {(database, schema, table, column): {"kind", "why"}} from deidlake/understand/colevidence.py.
     code_words: the words of a column name that say it holds codes (config.yaml classify.code_words), else CODE_WORDS.
+    only: a selection like schemas: the tables to write. The other tables are read too (the same column name elsewhere and
+        this copy's stand-ins count, so a table gets the decisions of a full run), but their lines in the review file stay as
+        they were, and PHI Guard is not asked about them.
     text_check: values -> {value: label}, PHI Guard (deidlake/understand/phiguard.py); None = not asked.
-    Returns the rows (list of dicts). Prints counts only, no names and no values.
+    Returns the rows it wrote anew (list of dicts). Prints counts only, no names and no values.
     """
     global LEARNED, CODE_WORDS
     if code_words is not None:
         CODE_WORDS = {str(w).upper() for w in code_words}
     rows, comments, keep = [], _comments(work_dir), selector(schemas)
+    chosen = selector(only)
+    if only:
+        in_scope = keep
+        keep = lambda schema, table, database=None: in_scope(schema, table, database) or chosen(schema, table, database)
     profiled = []
     recounts = {}    # columns counted again on the whole table (review.recount()): their numbers replace the sample's
     for path in glob.glob(os.path.join(work_dir, "recount", "*", "*", "*.json")):
@@ -710,18 +716,30 @@ def classify(work_dir=WORK_DIR, databases=None, schemas=None, relation_evidence=
     _few_values(rows)
     _consistency(rows)
     rows += _empty_tables(work_dir, rows, comments, databases, keep)    # after the consistency check: they have no values to compare
+    if only:
+        rows = [r for r in rows if chosen(r["schema"], r["table"], r["database"])]
+    empty = [r for r in rows if r["evidence"] == "empty" and not r["scanned"]]
+    if empty:
+        print(f"{len(empty)} columns of {len({(r['database'], r['schema'], r['table']) for r in empty})} tables with no rows in this copy: "
+              "decided by the name (look again on the real data)")
     if text_check:    # last: its proposals are hints for the person, they do not send other tables' columns to review
         _guard(rows, counts_of, text_check)
 
     out = os.path.join(work_dir, "mapping")
     os.makedirs(out, exist_ok=True)
     path = os.path.join(out, "mapping_review.csv")
-    before = _previous(path)
-    with open(path, "w", newline="") as f:
+    old = _lines(path)
+    others = [r for r in old or [] if not chosen(r["schema"], r["table"], r["database"])] if only else []
+    before = None if old is None else {(r["database"], r["schema"], r["table"], r["column"]): (r["proposed"], r["status"])
+                                       for r in old if not only or chosen(r["schema"], r["table"], r["database"])}
+    with open(path + ".tmp", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
         w.writeheader()
-        w.writerows(rows)
+        w.writerows(sorted(others + rows, key=lambda r: (r["database"], r["schema"], r["table"])) if only else rows)
+    os.replace(path + ".tmp", path)
 
+    if only:
+        print(f"only the chosen tables; {len(others)} columns of the other tables stay as they were")
     review = [r for r in rows if r["status"] == "review"]
     tables = {(r["database"], r["schema"], r["table"]) for r in rows}
     print(f"{len(rows)} columns in {len(tables)} tables: {len(rows) - len(review)} auto, {len(review)} review "
@@ -744,12 +762,12 @@ def classify(work_dir=WORK_DIR, databases=None, schemas=None, relation_evidence=
     return rows
 
 
-def _previous(path):
-    """{(database, schema, table, column): (proposed, status)} of the last run, or None"""
+def _lines(path):
+    """the lines of the review file as the last run left them, or None"""
     if not os.path.exists(path):
         return None
     with open(path, newline="") as f:
-        return {(r["database"], r["schema"], r["table"], r["column"]): (r["proposed"], r["status"]) for r in csv.DictReader(f)}
+        return list(csv.DictReader(f))
 
 
 def _compare(before, rows):
