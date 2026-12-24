@@ -241,11 +241,11 @@ def _kind(r):
     return re.sub(r"\d[\d,]*%?", "N", r["reason"].split("; other tables")[0])
 
 
-_GUARD = re.compile(r"PHI Guard: PHI in (\d+) of (\d+) rare values, (\d+) of all (\d+) seen")    # written by classify._guard
+_GUARD = re.compile(r"PHI Guard suspects (\d+) of (\d+) values, (\d+) of (\d+) rare ones")    # written by classify._guard
 
 
 def guard_of(r):
-    """What PHI Guard said of the column in one table: [rare values with PHI, rare values, values with PHI, values seen],
+    """What PHI Guard said of the column in one table: [values it suspects, values seen, the same of the rare ones],
     or None when it was not asked."""
     m = _GUARD.search(r["reason"] or "")
     return [int(x) for x in m.groups()] if m else None

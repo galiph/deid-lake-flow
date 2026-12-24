@@ -34,12 +34,11 @@ function Grip({ onDrag }: { onDrag: (dx: number) => void }) {
   return <div className="grip" onPointerDown={down} title="drag to change the width" />;
 }
 
-// PHI Guard: the share of the rare values (seen in at most 2 rows) it says hold PHI; -1 = no rare values to tell from
-const phiShare = (g: Guard) => (g[1] ? g[0] / g[1] : -1);
-const PHI_BANDS = ["50% or more", "20-50%", "under 20%", "0%", "no rare values"];
-const phiBand = (g: Guard) => { const s = phiShare(g); return PHI_BANDS[s < 0 ? 4 : s === 0 ? 3 : s < 0.2 ? 2 : s < 0.5 ? 1 : 0]; };
-const phiPct = (g: Guard) => { const s = phiShare(g); return s < 0 ? "–" : s > 0 && s < 0.01 ? "<1%" : `${Math.floor(100 * s)}%`; };
-const phiWords = (g: Guard) => `PHI in ${num(g[0])} of ${num(g[1])} rare values, ${num(g[2])} of all ${num(g[3])} seen`;
+// PHI Guard: the share of the values the profile saw that it suspects to hold PHI
+const phiShare = (g: Guard) => g[0] / Math.max(1, g[1]);
+const PHI_BANDS = ["50% or more", "20-50%", "under 20%", "0%"];
+const phiBand = (g: Guard) => { const s = phiShare(g); return PHI_BANDS[s >= 0.5 ? 0 : s >= 0.2 ? 1 : s ? 2 : 3]; };
+const phiWords = (g: Guard) => `suspects ${num(g[0])} of ${num(g[1])} values` + (g[3] ? `; ${num(g[2])} of the ${num(g[3])} rare ones (in at most 2 rows)` : "; none of the values is rare");
 /** the table (of those in view) where PHI Guard found the highest share, or null when it was not asked there */
 const phiTop = (it: Item, inView: (id: number) => boolean) => {
   let top: { g: Guard; id: number } | null = null;
@@ -264,7 +263,7 @@ export function ReviewPage() {
               <input type="search" placeholder="search columns" value={q} onChange={(e) => setQ(e.target.value)} />
               <button className={`btn small ${filterOpen || active.length ? "on" : ""}`} onClick={() => setFilterOpen(!filterOpen)}>Filter{active.length ? ` (${active.length})` : ""} {filterOpen ? "▴" : "▾"}</button>
               <select className="ordersel" value={f.order || ""} onChange={(e) => setFilter("order", e.target.value)} title="the order of the list">
-                <option value="">↕ reason</option><option value="name">↕ name</option><option value="tables">↕ most tables</option><option value="distinct">↕ most distinct</option><option value="phi">↕ highest PHI %</option>
+                <option value="">↕ reason</option><option value="name">↕ name</option><option value="tables">↕ most tables</option><option value="distinct">↕ most distinct</option><option value="phi">↕ most suspected</option>
               </select>
             </div>
             <div className="seg">{TABS.map(([k, label]) => {
@@ -303,7 +302,7 @@ export function ReviewPage() {
                 <b>{it.column}
                   {it.conflict && <span className="weak">≠ {it.issues.find((k) => k !== "rules_ok" && k !== "mixed") || "related"}</span>}
                   {runProblem(it) && <span className="weak runbad" title={`the last Run on the Tables page: ${runProblem(it)}`}>{runProblem(it).split(": ")[0]}</span>}
-                  {phi && <span className={`phi ${phiShare(phi.g) >= 0.2 ? "high" : ""}`} title={`PHI Guard: ${phiWords(phi.g)}, in ${tables[phi.id].schema}.${tables[phi.id].table}`}>PHI {phiPct(phi.g)}</span>}
+                  {phi && <span className={`phi ${phiShare(phi.g) >= 0.2 ? "high" : ""}`} title={`PHI Guard ${phiWords(phi.g)}, in ${tables[phi.id].schema}.${tables[phi.id].table}`}>PHI {phi.g[0]}/{phi.g[1]}</span>}
                   <span className="count tcount">{it.tables.length} tbl · {it.distinct_floor ? "≥" : ""}{num(it.distinct)} distinct</span>
                 </b>
                 <Chip entity={todo(it) ? null : e} approved={approved(it)} todo={todo(it)} title={todo(it) ? `proposed: ${it.proposed}` : byModel(it) ? "decided by the model" : undefined} />
@@ -321,7 +320,7 @@ export function ReviewPage() {
   );
 }
 
-function Values({ title, note, rows, empty, marks, lengths }: { title: string; note: string; rows: any[] | null | undefined; empty?: string; marks?: Record<string, string>; lengths?: boolean }) {
+function Values({ title, note, rows, empty, marks, lengths, suspects }: { suspects?: Set<string>; title: string; note: string; rows: any[] | null | undefined; empty?: string; marks?: Record<string, string>; lengths?: boolean }) {
   const text = (v: string) => (v === "" ? "(empty text)" : !v.trim() ? `(${v.length} blank${v.length > 1 ? "s" : ""})` : v);
   return (
     <div className="values">
@@ -329,7 +328,7 @@ function Values({ title, note, rows, empty, marks, lengths }: { title: string; n
       {!rows ? <div className="muted">…</div> : !rows.length ? <div className="muted">{empty || "none"}</div> :
         <table><tbody>{rows.map((r, i) => (
           <tr key={i} className={marks && marks[r[0]] ? "odd" : ""} title={marks?.[r[0]]}>
-            <td className="v">{text(String(r[0]))}</td><td className="n">{num(r[1])}</td>{lengths && <td className="n muted">{r[2]} ch</td>}
+            <td className="v">{text(String(r[0]))}{suspects?.has(String(r[0])) && <span className="phi high" title="PHI Guard suspects PHI in this value">PHI?</span>}</td><td className="n">{num(r[1])}</td>{lengths && <td className="n muted">{r[2]} ch</td>}
           </tr>))}</tbody></table>}
     </div>
   );
@@ -345,6 +344,7 @@ function DetailView({ it, runProblem, d, tables, entities, table, schema, inView
   const props: Record<string, number> = {}, nows: Record<string, number> = {};
   for (const id of ids) { const p = it.proposals[id] || "none", n = it.now_as[id]; props[p] = (props[p] || 0) + 1; nows[n ?? "undecided"] = (nows[n ?? "undecided"] || 0) + 1; }
   const s = it.suggest || {}, phi = phiTop(it, inView);
+  const suspects = new Set(d?.suspects || []);
   const guards = new Map(it.tables.map((id, i) => [id, it.guard?.[i] || null]));
   const where = table !== null ? `this table only (${tables[table].schema}.${tables[table].table})` : schema ? `the ${ids.length} table(s) of ${schema.split(".")[1]} only` : `every table (${it.tables.length})`;
   const idOf = (r: TableRef) => tables.findIndex((k) => tkey(k) === tkey(r));
@@ -362,8 +362,8 @@ function DetailView({ it, runProblem, d, tables, entities, table, schema, inView
             <button className="btn small" onClick={() => act({ action: "old_approvals", keep: false })}>Use my decision</button></span>}
         </div>))}
       <div className="why"><span>{it.status === "review" ? "In review: " : "Automatic: "}{it.reason}</span><span>→ proposal</span><Chip entity={it.proposed} /></div>
-      {phi && <div className="meta"><span className={`phi ${phiShare(phi.g) >= 0.2 ? "high" : ""}`}>PHI {phiPct(phi.g)}</span> PHI Guard: {phiWords(phi.g)}, in {tables[phi.id].schema}.{tables[phi.id].table}
-        {ids.filter((id) => guards.get(id)).length > 1 ? " (the highest of its tables)" : ""}. A hint: it often takes short codes for PHI.</div>}
+      {phi && <div className="meta"><span className={`phi ${phiShare(phi.g) >= 0.2 ? "high" : ""}`}>PHI {phi.g[0]}/{phi.g[1]}</span> PHI Guard {phiWords(phi.g)}, in {tables[phi.id].schema}.{tables[phi.id].table}
+        {ids.filter((id) => guards.get(id)).length > 1 ? " (the highest of its tables)" : ""}. They are marked <span className="phi high">PHI?</span> below. A hint only: it often suspects short codes and names of procedures.</div>}
       {(s.llm || s.learned || s.gold) && <div className="suggest">
         {s.gold && <span><span className="dim">earlier hand-made map</span> <Chip entity={s.gold.entity} onClick={() => decide(s.gold!.entity)} /></span>}
         {s.llm && <span><span className="dim">language model</span> <Chip entity={s.llm.entity} onClick={() => decide(s.llm!.entity)} /> <span className="dim">{Math.round(100 * s.llm.confidence)}% · {s.llm.reason}</span></span>}
@@ -396,10 +396,10 @@ function DetailView({ it, runProblem, d, tables, entities, table, schema, inView
       </div>
       {d && <div className="meta">Head, Tail and Shapes: {table !== null ? "in this table only" : schema ? `in the ${d.scope[0]} table(s) of ${schema}` : `added up over all ${d.scope[1]} tables`}</div>}
       <div className="cols">
-        <Values title="Head" note="most frequent values (null is not listed)" rows={d?.head} />
-        <Values title="Tail" note={d && d.tail_tables[0] < d.tail_tables[1] ? `computed for ${d.tail_tables[0]} of ${d.tail_tables[1]} tables` : "least frequent values"} rows={d?.tail} marks={odd}
+        <Values title="Head" suspects={suspects} note="most frequent values (null is not listed)" rows={d?.head} />
+        <Values title="Tail" suspects={suspects} note={d && d.tail_tables[0] < d.tail_tables[1] ? `computed for ${d.tail_tables[0]} of ${d.tail_tables[1]} tables` : "least frequent values"} rows={d?.tail} marks={odd}
           empty={!d?.tail_tables[0] ? "not read: Profile reads it unless 'tail' is off on the Config page (run Profile again to add it)" : "nothing more: every value is in the head"} />
-        {d && d.longest_tables[1] > 0 && <Values title="Longest" note="the longest values known" rows={d.longest} lengths
+        {d && d.longest_tables[1] > 0 && <Values title="Longest" suspects={suspects} note="the longest values known" rows={d.longest} lengths
           marks={Object.fromEntries(d.longest.filter((r) => r[3]).map((r) => [r[0], r[3]]))} />}
       </div>
       {d && <>
@@ -416,7 +416,7 @@ function DetailView({ it, runProblem, d, tables, entities, table, schema, inView
               <td className="n">{+r.distinct ? num(r.distinct) : r.tail_n ? `≥${num(r.tail_n)}` : ""}</td>
               <td>{EVIDENCE[r.evidence] ?? r.evidence}</td>
               <td className="mono" title={r.example ? `most frequent value: ${r.example}` : undefined}>{(r.looks || []).map(([sh, p]) => `${sh.trim() === "" ? "(empty)" : sh} ${p}%`).join(" · ")}</td>
-              {phi && <td title={guards.get(id) ? phiWords(guards.get(id)!) : "not asked"}>{guards.get(id) ? phiPct(guards.get(id)!) : ""}</td>}
+              {phi && <td title={guards.get(id) ? phiWords(guards.get(id)!) : "not asked"}>{guards.get(id) ? `${guards.get(id)![0]}/${guards.get(id)![1]}` : ""}</td>}
               <td><Chip entity={r.proposed || "none"} title={`${r.reason}\nclick: ${r.proposed || "none"} for this table only`} onClick={() => act({ action: "decide_table", table: tkey(r), decision: r.proposed || "none" })} /></td>
               <td>{r.now === null ? <Chip entity={null} /> : <><Chip entity={r.now} /><span className="count"> {FROM[r.from] || r.from}</span></>}
                 {r.from === "table" && <span className="link" title="back to the decision for every table" onClick={() => act({ action: "decide_table", table: tkey(r), decision: "" })}> ×</span>}</td>

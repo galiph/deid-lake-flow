@@ -1,4 +1,4 @@
-"""PHI Guard in Classify: counts into the reason, a proposal where most values hold PHI, never an automatic decision."""
+"""PHI Guard in Classify: counts into the reason, the suspected values kept for the review page, no proposal and no decision."""
 import sys
 from pathlib import Path
 
@@ -18,32 +18,36 @@ def fake(values):
     return {v: "PHI_PRESENT" if v in NAMES or v.startswith("Seen") else "UNKNOWN" if v == "?" else "NO_PHI_PRESENT" for v in values}
 
 
+SUSPECTS = {}
+
+
 def run(rows, values, check=fake, times=1):
     counts = {c: v if isinstance(v, dict) else dict.fromkeys(v, times) for c, v in values.items()}
-    classify._guard(rows, {("MY_DB", "MY_SCHEMA", "MY_TABLE", c): v for c, v in counts.items()}, check)
+    SUSPECTS.clear()
+    SUSPECTS.update({r["column"]: v for r, v in classify._guard(rows, {("MY_DB", "MY_SCHEMA", "MY_TABLE", c): v for c, v in counts.items()}, check)})
     return {r["column"]: r for r in rows}
 
 
-def test_proposals_and_counts(capsys):
-    notes = [f"Seen by the doctor on ward {i}, a long made-up sentence without an end." for i in range(5)]
-    out = run([row("A"), row("B"), row("C"), row("D"), row("E", status="auto"), row("F", source="relation", proposed="id")],
-              {"A": NAMES, "B": ["Left arm", "Mild", "?"], "C": notes, "D": ["Seen x", "Seen y", "Seen z", "Mild", "Left"], "E": NAMES, "F": NAMES})
-    assert out["A"]["proposed"] == "name" and "PHI in 5 of 5 rare values, 5 of all 5 seen" in out["A"]["reason"]
-    assert out["B"]["proposed"] == "" and out["B"]["reason"].endswith("PHI in 0 of 3 rare values, 0 of all 3 seen, 1 not decided")
-    assert out["C"]["proposed"] == "free_text" and out["D"]["proposed"] == "masked"
-    assert all(out[c]["status"] == "review" for c in "ABCD")
-    assert "PHI Guard" not in out["E"]["reason"] + out["F"]["reason"] and out["F"]["proposed"] == "id"
+def test_counts_and_no_proposals(capsys):
+    note = "Seen by the doctor on the ward, a long made-up sentence without an end."
+    out = run([row("A"), row("B"), row("C", proposed="free_text"), row("E", status="auto"), row("F", source="relation", proposed="id")],
+              {"A": {**dict.fromkeys(NAMES, 300), "Mild": 1}, "B": ["Left arm", "Mild", "?"], "C": [note, "Mild"], "E": NAMES, "F": NAMES})
+    assert out["A"]["proposed"] == "" and out["A"]["reason"].endswith("PHI Guard suspects 5 of 6 values, 0 of 1 rare ones")
+    assert out["B"]["reason"].endswith("suspects 0 of 3 values, 0 of 3 rare ones, 1 not decided") and out["C"]["proposed"] == "free_text"
+    assert all(out[c]["status"] == "review" for c in "ABC") and "PHI Guard" not in out["E"]["reason"] + out["F"]["reason"]
+    assert set(SUSPECTS["A"]) == set(NAMES) and SUSPECTS["B"] == [] and SUSPECTS["C"] == [note] and set(SUSPECTS) == set("ABC")
     text = capsys.readouterr().out
-    assert "4 text columns" in text and not any(v in text for v in NAMES + ["Left arm"] + notes)
+    assert "3 text columns" in text and "suspects 6 of 11 values (55%)" in text and not any(v in text for v in NAMES + ["Left arm", note])
 
 
-def test_repeated_false_alarms_and_few_rare_values_propose_nothing():
-    """a catalog text the model takes for PHI repeats in many rows; four rare values are too few"""
-    out = run([row("ITEM_DESC"), row("FEW")], {"ITEM_DESC": {**{f"Seen in clinic {i}": 900 for i in range(9)}, **dict.fromkeys("abcde", 1)},
-                                               "FEW": NAMES[:4]})
-    assert out["ITEM_DESC"]["proposed"] == "" and "PHI in 0 of 5 rare values, 9 of all 14 seen" in out["ITEM_DESC"]["reason"]
-    assert out["FEW"]["proposed"] == ""
-    assert "0 of 0 rare values" in run([row("G")], {"G": NAMES}, times=50)["G"]["reason"]
+def test_suspects_are_kept_per_table_and_old_ones_go(tmp_path):
+    r = row("A")
+    classify._write_guard(str(tmp_path), [r], [(r, NAMES)])
+    assert classify._read_tail(str(tmp_path), r, "guard") == {"A": NAMES}
+    classify._write_guard(str(tmp_path), [{**r, "table": "OTHER"}], [])
+    assert classify._read_tail(str(tmp_path), r, "guard") == {"A": NAMES}
+    classify._write_guard(str(tmp_path), [r], [])
+    assert classify._read_tail(str(tmp_path), r, "guard") == {}
 
 
 def test_value_counts_take_the_largest_count():
@@ -86,5 +90,5 @@ def test_review_reads_the_counts_back():
     """the Review page's percent comes from the reason _guard wrote, also after "; other tables" """
     import review
     out = run([row("A", reason="x; other tables: none x2"), row("B")], {"A": {**dict.fromkeys(NAMES, 1), "Mild": 1, "Seen often": 70}, "B": ["?", "Mild"]})
-    assert review.guard_of(out["A"]) == [5, 6, 6, 7] and review.guard_of(out["B"]) == [0, 2, 0, 2]
+    assert review.guard_of(out["A"]) == [6, 7, 5, 6] and review.guard_of(out["B"]) == [0, 2, 0, 2]
     assert review.guard_of(row("C")) is None

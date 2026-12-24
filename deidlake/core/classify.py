@@ -501,13 +501,17 @@ def _few_values(rows):
                      reason=f"{r['reason'].split(':')[0]} here; the name says a code ({code_word(r['column'])})")
 
 
+def _side_path(work_dir, r, kind):
+    """the file of one table in work/<kind>: tail, longest, guard"""
+    safe = lambda name: re.sub(r"[^A-Za-z0-9_.$-]", "_", name)
+    return os.path.join(work_dir, kind, safe(r["database"]), safe(r["schema"]), safe(r["table"]) + ".json")
+
+
 def _read_tail(work_dir, r, kind="tail"):
     """{column: [[value, count, ...], ...]} of a table's least frequent values (kind tail) or longest values (kind
     longest), from deidlake/understand/rare.py, or {}"""
-    safe = lambda name: re.sub(r"[^A-Za-z0-9_.$-]", "_", name)
-    path = os.path.join(work_dir, kind, safe(r["database"]), safe(r["schema"]), safe(r["table"]) + ".json")
     try:
-        with open(path) as f:
+        with open(_side_path(work_dir, r, kind)) as f:
             return json.load(f)
     except (OSError, ValueError):
         return {}
@@ -546,22 +550,21 @@ def by_relation(decision, ev):
         return "", 0.85, "auto", "relation", why + ": a code, not PHI"
     if kind == "key":
         return proposed, conf, status, source, f"{reason}; {why}"
-    if code:                                                 # staff, person: a code stays a code
+    # staff, person: a code stays a code; but few different values that wait for a person anyway may be the staff themselves
+    if code and not (kind == "staff" and status == "review"):
         return decision
     return "id", 0.5, "review", "relation", why + (": a staff column?" if kind == "staff" else ": whose identifier?")
 
 
 # PHI Guard (deidlake/understand/phiguard.py): "is there PHI in this text", asked for every value the profile saw of the
-# text columns in review. It names no kind of PHI and was made for notes. On short catalog texts it raises false alarms
-# (names of procedures and items), and those repeat in many rows; PHI of a person is rare. So what counts is the rare
-# values: the ones seen at most RARE times. Names of staff can repeat too, so "no rare PHI" clears nothing by itself: the
-# counts go into the reason, the column stays in review, and a column without a proposal gets one when at least GUARD_MIN
-# rare values were read and GUARD_SHARE of them hold PHI. The same question on some columns that are already decided
-# (names, codes) shows how far its answers can be trusted on this data.
+# text columns in review. A hint for the person, nothing more: it was made for notes and suspects many short codes and
+# names of procedures too, so it proposes no entity and clears no column. The counts go into the reason, and the values
+# it suspects are kept (work/guard, one file per table, like the tail) so that the review page can mark them. Rare values
+# (in at most RARE rows) are counted apart: a false alarm often repeats in many rows, but so does the name of a staff
+# member or of a patient with many rows. The same question on some columns that are already decided (names, codes) shows
+# how far its answers can be trusted on this data.
 GUARD_SOURCES = ("value", "unknown", "comment")
 RARE = 2
-GUARD_MIN = 5
-GUARD_SHARE = 0.5
 GUARD_CONTROLS = 40    # decided columns of each kind that are asked too
 
 
@@ -582,23 +585,33 @@ def guard_counts(counts, labels):
             "rare": sum(rare for _, rare in got), "rare_phi": sum(rare and x == "PHI_PRESENT" for x, rare in got)}
 
 
-def _guard_entity(phi_values):
-    """the entity to propose for values with PHI: long texts, names, or (PHI of an unknown kind) masked"""
-    if sum(len(v) for v in phi_values) / len(phi_values) >= FREE_TEXT_LEN:
-        return "free_text"
-    return "name" if len(name_like(phi_values)) >= len(phi_values) / 2 else "masked"
-
-
-GUARD_BANDS = ("no rare values", "0%", "under 20%", "20-50%", "50% or more")
+GUARD_BANDS = ("50% or more", "20-50%", "under 20%", "0%")
 
 
 def _band(c):
-    share = c["rare_phi"] / c["rare"] if c["rare"] else None
-    return GUARD_BANDS[0 if share is None else 1 if not share else 2 if share < 0.2 else 3 if share < 0.5 else 4]
+    share = c["phi"] / c["n"]
+    return GUARD_BANDS[0 if share >= 0.5 else 1 if share >= 0.2 else 2 if share else 3]
+
+
+def _write_guard(work_dir, chosen, suspects):
+    """work/guard/<DB>/<SCHEMA>/<TABLE>.json: {column: [values PHI Guard suspects]} of the tables classified now; an older
+    file of such a table goes, its answers were for another run.  (PHI: stays in the work dir)"""
+    by_path = {_side_path(work_dir, r, "guard"): {} for r in chosen}
+    for r, values in suspects:
+        by_path[_side_path(work_dir, r, "guard")][r["column"]] = values
+    for path, columns in by_path.items():
+        if columns:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path + ".tmp", "w") as f:
+                json.dump(columns, f)
+            os.replace(path + ".tmp", path)
+        elif os.path.exists(path):
+            os.remove(path)
 
 
 def _guard(rows, counts_of, text_check):
-    """Ask PHI Guard about the text columns in review; changes the rows in place and prints counts only."""
+    """Ask PHI Guard about the text columns in review; adds the counts to their reasons, prints counts only.
+    Returns [(row, [values it suspects])]."""
     seen = lambda r: counts_of.get((r["database"], r["schema"], r["table"], r["column"])) or {}
     text = [r for r in rows if r["data_type"] == "TEXT" and r["evidence"] == "values" and seen(r)]
     asked = [r for r in text if r["status"] == "review" and r["source"] in GUARD_SOURCES]
@@ -606,35 +619,34 @@ def _guard(rows, counts_of, text_check):
     controls = {"names": [r for r in auto if r["proposed"] in PERSON][:GUARD_CONTROLS],
                 "codes": [r for r in auto if not r["proposed"] and r["source"] in ("value", "name+value")][:GUARD_CONTROLS]}
     if not asked:
-        return
+        return []
     labels = text_check(sorted({v for r in asked + controls["names"] + controls["codes"] for v in seen(r)}))
     if not labels:
-        return
-    bands = defaultdict(Counter)
+        return []
+    bands, every, suspects = defaultdict(Counter), [], []
     in_order = lambda c: {b: c[b] for b in GUARD_BANDS if c[b]}
 
     def total(counts):
-        s = {k: sum(c[k] for c in counts) for k in ("n", "phi", "rare", "rare_phi")}
-        return f"PHI in {s['phi']:,} of {s['n']:,} values, {s['rare_phi']:,} of the {s['rare']:,} rare ones"
+        t = {k: sum(c[k] for c in counts) for k in ("n", "phi", "rare", "rare_phi")}
+        return f"suspects {t['phi']:,} of {t['n']:,} values" + (f" ({t['phi'] / t['n']:.0%})" if t["n"] else "") + f", {t['rare_phi']:,} of the {t['rare']:,} rare ones"
 
-    every = []
     for r in asked:
         c = guard_counts(seen(r), labels)
         if not c["n"]:
             continue
         every.append(c)
         bands[_pattern(r["reason"])][_band(c)] += 1
-        if not r["proposed"] and c["rare"] >= GUARD_MIN and c["rare_phi"] >= GUARD_SHARE * c["rare"]:
-            r["proposed"] = _guard_entity([v for v, n in seen(r).items() if n <= RARE and labels.get(v) == "PHI_PRESENT"])
-        r["reason"] += (f"; PHI Guard: PHI in {c['rare_phi']} of {c['rare']} rare values, {c['phi']} of all {c['n']} seen"
+        suspects.append((r, [v for v in seen(r) if labels.get(v) == "PHI_PRESENT"]))
+        r["reason"] += (f"; PHI Guard suspects {c['phi']} of {c['n']} values, {c['rare_phi']} of {c['rare']} rare ones"
                         + (f", {c['unsure']} not decided" if c["unsure"] else ""))
-    print(f"PHI Guard: {len(every)} text columns in review: {total(every)} (rare: in at most {RARE} rows; a text many rows share names no patient)")
-    print("  columns, by the share of their rare values with PHI:", in_order(sum(bands.values(), Counter())))
+    print(f"PHI Guard: {len(every)} text columns in review: {total(every)} (rare: in at most {RARE} rows)")
+    print("  columns, by the share of their values it suspects:", in_order(sum(bands.values(), Counter())))
     for why, c in sorted(bands.items(), key=lambda kv: -sum(kv[1].values()))[:6]:
         print(f"    {why}: {in_order(c)}")
     for kind, rs in controls.items():
         counts = [c for c in (guard_counts(seen(r), labels) for r in rs) if c["n"]]
         print(f"  to compare, {len(counts)} columns already decided as {kind}: {total(counts)}; {in_order(Counter(map(_band, counts)))}")
+    return suspects
 
 
 def _pattern(reason):
@@ -722,8 +734,7 @@ def classify(work_dir=WORK_DIR, databases=None, schemas=None, relation_evidence=
     if empty:
         print(f"{len(empty)} columns of {len({(r['database'], r['schema'], r['table']) for r in empty})} tables with no rows in this copy: "
               "decided by the name (look again on the real data)")
-    if text_check:    # last: its proposals are hints for the person, they do not send other tables' columns to review
-        _guard(rows, counts_of, text_check)
+    _write_guard(work_dir, rows, _guard(rows, counts_of, text_check) if text_check else [])
 
     out = os.path.join(work_dir, "mapping")
     os.makedirs(out, exist_ok=True)

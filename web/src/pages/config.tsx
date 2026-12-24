@@ -207,8 +207,8 @@ function ClassifySettings() {
       </div>
       {bad.length > 0 && <div className="warn small">Letters and digits only, one word each: {bad.join(", ")}</div>}
       <label className="check"><input type="checkbox" checked={guard} onChange={(e) => saveGuard(e.target.checked)} /> ask PHI Guard about the text columns in review</label>
-      <p className="muted small">A small model on this machine says whether each value the profile saw holds PHI; the counts go into the
-        column's reason and the log. The rare values count: a text many rows share names no patient. A hint: the column stays in review. Skipped when Spark NLP for Healthcare is not installed.</p>
+      <p className="muted small">A small model on this machine says whether each value the profile saw may hold PHI. The Review page shows how
+        many it suspects and marks them. A hint: the column stays in review. Skipped when Spark NLP for Healthcare is not installed.</p>
     </Panel>
   );
 }

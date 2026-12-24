@@ -57,9 +57,9 @@ PATCHES = [
      'DOCUMENT_COLUMNS = "NOTE_TEXT, REPORT_TEXT"    # the columns that hold documents (set yours on the run page)', re.M),
     # ---- PHI Guard's counts (written by our classify._guard) for the review page
     ("review", r'^def _shown_reason\(rs\):$',
-     '_GUARD = re.compile(r"PHI Guard: PHI in (\\\\d+) of (\\\\d+) rare values, (\\\\d+) of all (\\\\d+) seen")    # written by classify._guard\n\n\n'
+     '_GUARD = re.compile(r"PHI Guard suspects (\\\\d+) of (\\\\d+) values, (\\\\d+) of (\\\\d+) rare ones")    # written by classify._guard\n\n\n'
      'def guard_of(r):\n'
-     '    """What PHI Guard said of the column in one table: [rare values with PHI, rare values, values with PHI, values seen],\n'
+     '    """What PHI Guard said of the column in one table: [values it suspects, values seen, the same of the rare ones],\n'
      '    or None when it was not asked."""\n'
      '    m = _GUARD.search(r["reason"] or "")\n'
      '    return [int(x) for x in m.groups()] if m else None\n\n\n'

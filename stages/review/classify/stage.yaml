@@ -8,7 +8,7 @@ blurb: >
   REDACTED, its own stand-in value, hashes; partly masked columns go to review), value kinds from the shapes (phones,
   emails, dates in many spellings), what the relations say (a column that points to the patient or visit key is an
   identifier, one that points to a code list is a code, CREATED_BY -> a user table is a staff column to confirm), name
-  rules and consistency across tables. PHI Guard, a small model on this machine, then says how many of the rare
-  values of each text column in review hold PHI (a hint: the column stays in review; Config page to switch it off). With some tables ticked, only their lines in the review file are written again; the other tables stay as they were.
+  rules and consistency across tables. PHI Guard, a small model on this machine, then says which
+  values of each text column in review may hold PHI; the Review page marks them (a hint: the column stays in review; Config page to switch it off). With some tables ticked, only their lines in the review file are written again; the other tables stay as they were.
   It says what changed since the last run. Clear columns are "auto", the rest go to review. Writes work/mapping/mapping_review.csv (names and
   numbers only) and adds every column name to decide to decisions.csv.

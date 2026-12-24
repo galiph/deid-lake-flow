@@ -44,6 +44,9 @@ CODE = ("", 0.85, "auto", "value", "12 short codes")
 def test_a_code_stays_a_code():
     assert classify.by_relation(CODE, ev("key"))[:3] == ("", 0.85, "auto")
     assert classify.by_relation(CODE, ev("staff")) == CODE
+    few = ("", 0.4, "review", "value", "only 42 distinct values: 40 of the values seen are written like a person's name")
+    assert classify.by_relation(few, ev("staff"))[:4] == ("id", 0.5, "review", "relation")    # waits for a person: a staff column?
+    assert classify.by_relation(few, ev("person")) == few
     assert classify.by_relation(CODE, ev("person")) == CODE
 
 

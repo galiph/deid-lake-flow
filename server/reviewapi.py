@@ -43,6 +43,11 @@ def detail(work_dir: str, column: str, scope: str = "") -> dict:
     if column not in rows:
         raise ValueError(f"unknown column: {column}")
     d = review.detail(rows[column], profiles, work_dir, scope=scope)
+    # the values shown that PHI Guard suspects (kept by Classify), to mark them
+    import classify
+    suspects = {v for r in rows[column] if not scope or review._table_key(r) == scope or review._table_key(r).startswith(scope + ".")
+                for v in classify._read_tail(work_dir, r, "guard").get(column) or []}
+    d["suspects"] = sorted({str(x[0]) for k in ("head", "tail", "longest") for x in d[k] if str(x[0]).strip() in suspects})
     d["related"] = review.related(column, work_dir)            # None: the relations are not built yet
     return d
 

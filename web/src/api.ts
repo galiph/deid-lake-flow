@@ -28,7 +28,7 @@ export interface System { host: string; cpus: number; cpu_pct: number; ram_used_
 
 export interface TableRef { database: string; schema: string; table: string }
 /** one column name of the review, over all the tables it is in (review.catalog in the core) */
-/** PHI Guard in one table: rare values with PHI, rare values, values with PHI, values seen */
+/** PHI Guard in one table: values it suspects, values seen, the same of the rare ones */
 export type Guard = [number, number, number, number];
 export interface Item {
   column: string; status: "review" | "auto"; decision: string; by: string; proposed: string; reason: string; source: string;
@@ -47,7 +47,7 @@ export interface DetailTable extends TableRef {
 export interface Detail {
   head: [string, number][]; tail: [string, number][]; shapes: [string, number][]; longest: [string, number, number, string][];
   tail_tables: [number, number]; longest_tables: [number, number]; scope: [number, number]; tables: DetailTable[];
-  related: any;
+  related: any; suspects?: string[];
 }
 export interface TableRow {
   id: number | null; name: string; database: string; schema: string; table: string; rows: number | null; columns: number | null;
