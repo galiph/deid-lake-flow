@@ -1,4 +1,5 @@
-label: Ask the language model (optional)
+label: Language model
+optional: true
 icon: "✦"
 order: 15
 spark: true

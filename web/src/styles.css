@@ -239,7 +239,7 @@ table.grid th.n { text-align: right; }
 .pbox { min-width: 118px; max-width: 150px; padding: 7px 9px; border: 1px solid var(--line); border-left: 4px solid var(--line);
   border-radius: 6px; background: var(--bg2); cursor: pointer; font-size: 12px; }
 .pbox:hover { background: var(--bg3); } .pbox.on { outline: 2px solid var(--accent, #3b82f6); }
-.pbox .pname { font-weight: 600; white-space: nowrap; } .pbox .pstate { color: var(--muted); font-size: 11px; }
+.pbox .pname { font-weight: 600; overflow-wrap: break-word; } .pbox .pstate { color: var(--muted); font-size: 11px; }
 .pbox .pmeta { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pbox.done { border-left-color: var(--green); } .pbox.running { border-left-color: #3b82f6; }
 .pbox.failed { border-left-color: var(--red); } .pbox.stopped { border-left-color: var(--muted); }

@@ -54,7 +54,7 @@ def specs() -> dict[str, dict]:
         if grp not in order:
             raise ValueError(f"{where}: category {grp!r} is not in stages/groups.yaml")
         found[key] = {**d, "key": key, "group": grp, "label": str(d.get("label") or key), "icon": str(d.get("icon") or "•"),
-                      "order": d.get("order", 100), "hidden": bool(d.get("hidden")), "spark": bool(d.get("spark")),
+                      "order": d.get("order", 100), "hidden": bool(d.get("hidden")), "optional": bool(d.get("optional")), "spark": bool(d.get("spark")),
                       "snowflake": bool(d.get("snowflake")), "timing": str(d.get("timing") or "after"), "blurb": str(d.get("blurb") or "").strip(),
                       "fields": _fields(d.get("fields"), where),
                       "dir": f.parent, "module": "stages." + ".".join(f.parent.relative_to(ROOT).parts)}
@@ -98,7 +98,7 @@ def build(cfg: dict, key: str, P: dict) -> tuple[dict, str]:
 
 def public() -> dict:
     """the stages and categories for the UI"""
-    keep = ("label", "group", "icon", "blurb", "hidden", "spark", "snowflake", "fields")
+    keep = ("label", "group", "icon", "blurb", "hidden", "optional", "spark", "snowflake", "fields")
     sp = specs()
     named = [k for k in (yaml.safe_load((ROOT / "groups.yaml").read_text()) or {}).get("flow") or [] if k in sp]
     flow = [k for k in named + [k for k in sp if k not in named] if not sp[k]["hidden"]]

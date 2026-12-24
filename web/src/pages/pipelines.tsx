@@ -18,14 +18,14 @@ function state(st: PipeStep): string {
   return st.job.status;    // running, failed, stopped
 }
 
-function Box({ st, label, icon, on, pick }: { st: PipeStep; label: string; icon: string; on: boolean; pick: () => void }) {
+function Box({ st, label, icon, optional, on, pick }: { st: PipeStep; label: string; icon: string; optional?: boolean; on: boolean; pick: () => void }) {
   const s = state(st);
   const j = st.job;
   return (
     <div className={`pbox ${s} ${on ? "on" : ""}`} onClick={pick}
       title={s === "stale" ? `${(st.newer || []).join(" and ")} ran again after this one: run it again` : j?.result || j?.error || ""}>
       <div className="pname">{icon} {label}</div>
-      <div className="pstate">{s === "wait" ? "not run" : s === "stale" ? `older than ${(st.newer || []).join(", ")}` : s === "todo" ? "done, more to do" : s}</div>
+      <div className="pstate">{s === "wait" ? (optional ? "optional, not run" : "not run") : s === "stale" ? `older than ${(st.newer || []).join(", ")}` : s === "todo" ? "done, more to do" : s}</div>
       {j && j.status === "running" && j.progress && <div className="pbar"><div style={{ width: `${Math.max(2, 100 * j.progress.pct)}%` }} /></div>}
       {s === "todo" && <div className="pwarn">⚠ {st.todo}</div>}
       {j && j.status !== "running" && <div className="pmeta">{dur(j.duration)}{j.result ? ` · ${j.result}` : ""}</div>}
@@ -56,7 +56,7 @@ function Row({ p, current, open, setOpen }: { p: Pipeline; current: string; open
       <div className="body">
         <div className="pflow">{p.steps.map((st, i) => <Fragment key={st.stage}>
           {i > 0 && <span className="parrow">→</span>}
-          <Box st={st} label={cfg.stages[st.stage]?.label || st.stage} icon={cfg.stages[st.stage]?.icon || ""}
+          <Box st={st} label={cfg.stages[st.stage]?.label || st.stage} icon={cfg.stages[st.stage]?.icon || ""} optional={cfg.stages[st.stage]?.optional}
             on={shown === st.stage} pick={() => pick(st.stage)} />
         </Fragment>)}</div>
         {shown && p.name === (cfg.pipeline || "default") && cfg.stages[shown] &&

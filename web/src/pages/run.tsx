@@ -110,7 +110,7 @@ export function StageCard({ k, s, focus, n, group }: { k: string; s: StageSpec; 
   return (
     <section id={`stage-${k}`} className={`panel stage ${focus ? "focus" : ""}`}>
       <header><span className="stepno">{n}</span><h3>{s.icon} {s.label}</h3>
-        <button type="button" className={`infobtn ${about ? "on" : ""}`} title={s.blurb} onClick={() => setAbout(!about)}>i</button>{group && <span className="tag gray">{group}</span>}{s.snowflake && <span className="tag">Snowflake</span>}{s.spark && <span className="tag">Spark NLP</span>}<span className="grow" />
+        <button type="button" className={`infobtn ${about ? "on" : ""}`} title={s.blurb} onClick={() => setAbout(!about)}>i</button>{group && <span className="tag gray">{group}</span>}{s.optional && <span className="tag">optional</span>}{s.snowflake && <span className="tag">Snowflake</span>}{s.spark && <span className="tag">Spark NLP</span>}<span className="grow" />
         <button className="btn primary" disabled={running} onClick={() => start()}>{running ? "running…" : "Start"}</button></header>
       <div className="body">
         {about && <p className="blurb">{s.blurb}</p>}

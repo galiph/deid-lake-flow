@@ -9,7 +9,7 @@ export interface Job {
 export interface Field { key: string; label: string; type: "text" | "int" | "float" | "select" | "textarea" | "bool" | "table" | "scope";
   default?: any; options?: string[]; help?: string; placeholder?: string; rows?: number; required?: boolean;
   info?: string }   // GET /api/<info> -> {placeholder, text}: a hint made from the work done so far
-export interface StageSpec { label: string; group: string; icon: string; blurb: string; hidden: boolean; spark: boolean; snowflake: boolean; fields: Field[] }
+export interface StageSpec { label: string; group: string; icon: string; blurb: string; hidden: boolean; optional?: boolean; spark: boolean; snowflake: boolean; fields: Field[] }
 export interface Config {
   path: string; home: string; work_dir: string; lake_dir: string; runs_dir: string; python: string; raw: string; scope: Record<string, string[]>; profile: { sample_rows: number; tail: boolean; longest: boolean };
   understand?: { max_pairs: number };

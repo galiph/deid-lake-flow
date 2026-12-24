@@ -21,6 +21,7 @@ icon: "▤"
 order: 20                      # place in its category
 snowflake: true                # needs the Snowflake settings (a hint on the page)
 spark: false                   # needs Spark NLP for Healthcare and the licence
+optional: false                # a step the flow does not need: tagged so on the pages
 fields:                        # the settings form
   - {key: scope, label: tables, type: scope, default: ""}
   - {key: restart, label: again, type: bool, default: false}
