@@ -55,6 +55,11 @@ PATCHES = [
     ("rules", r'^(\s+)\("id", \{"MRN", [^}]*\}, None\),$', r'\1("id", {"MRN", "ACCOUNT", "EMPI", "NO"}, None),', re.M),
     ("review", r'^DOCUMENT_COLUMNS = .*$',
      'DOCUMENT_COLUMNS = "NOTE_TEXT, REPORT_TEXT"    # the columns that hold documents (set yours on the run page)', re.M),
+    # ---- IDENTIFIER in a name
+    ("rules", r'^    \("id", \{"KEY", [^\n]*\n', r'\g<0>    ("id", {"IDENTIFIER"}, None),    # not IDENTIFIER_TYPE, see NOT_THE_ID' '\n', re.M),
+    ("rules", r'^CODE_PARTS = ', 'NOT_THE_ID = {"TYPE", "CODE", "CD", "CDE", "STATUS", "CATEGORY", "CLASS", "NAME", "DESC", "DESCRIPTION", "FLAG", "IND", '
+     '"SYSTEM", "SOURCE"}    # with IDENTIFIER: about the identifier\nCODE_PARTS = ', re.M),
+    ("rules", r'^        hit = parts & any_of\n', r'\g<0>        if hit == {"IDENTIFIER"} and parts & NOT_THE_ID:' '\n            continue\n', re.M),
     # ---- PHI Guard's counts (written by our classify._guard) for the review page
     ("review", r'^def _shown_reason\(rs\):$',
      '_GUARD = re.compile(r"PHI Guard suspects (\\\\d+) of (\\\\d+) values, (\\\\d+) of (\\\\d+) rare ones")    # written by classify._guard\n\n\n'

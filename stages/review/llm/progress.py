@@ -1,0 +1,14 @@
+"""llm: the bar from its "[llm] i/n entity, seconds" lines, the result from its last line."""
+import re
+
+STEP = re.compile(r"^\[llm\] (\d+)/(\d+) ")
+
+
+def parse(lines, params, out):
+    m = next((STEP.match(l) for l in reversed(lines) if STEP.match(l)), None)
+    if m:
+        i, n = int(m.group(1)), int(m.group(2))
+        out["progress"] = {"done": i, "total": n, "pct": i / max(n, 1), "text": f"{i}/{n} columns"}
+    s = next((l for l in reversed(lines) if l.startswith("[llm] ") and not STEP.match(l)), None)
+    if s:
+        out["result"] = s[len("[llm] "):]

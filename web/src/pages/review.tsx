@@ -119,6 +119,8 @@ export function ReviewPage() {
     { key: "now", label: "entity now", of: (it) => [entity(it) || "undecided"] },
     { key: "seen", label: "profile saw", of: (it) => [...new Set(inViewOf(it, it.evidence).map((e) => EVIDENCE[e] ?? (e || "not known")))] },
     { key: "phi", label: "PHI Guard", of: (it) => { const p = phiTop(it, inView); return p ? [phiBand(p.g)] : []; }, vals: PHI_BANDS },
+    { key: "llm", label: "language model", of: (it) => { const e = it.suggest?.llm?.entity; if (!e) return [];
+        return [e, it.tables.filter(inView).every((id) => (it.proposals[id] || "none") === e) ? "agrees with the rules" : "differs from the rules"]; } },
     { key: "source", label: "why", of: (it) => [it.source || "–"] },
     { key: "type", label: "data type", of: (it) => [it.type] },
     { key: "only", label: "show only", of: (it) => [it.conflict ? "conflicts" : "", approved(it) ? "approved" : "", byModel(it) && !approved(it) ? "decided by the model" : "",

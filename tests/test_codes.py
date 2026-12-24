@@ -84,3 +84,18 @@ def test_empty_tables_date_and_id_names_are_auto(tmp_path):
     assert out["START_DATE"]["status"] == "auto" and out["START_DATE"]["proposed"] in ("date", "timestamp")
     assert (out["ARM_TYPE"]["proposed"], out["ARM_TYPE"]["status"]) == ("", "auto")
     assert out["NOTE_X"]["status"] == "review"
+
+
+def test_identifier_in_the_name():
+    from rules import name_rule
+    assert name_rule("PERSON_IDENTIFIER")[0] == "id" and name_rule("IDENTIFIER_TYPE")[0] == "" and name_rule("RECORD_NBR")[0] == "id"
+    assert name_rule("IDENTIFIER_SOURCE_NAME")[0] == ""
+
+
+def test_long_numbers_with_a_prefix_look_like_an_identifier():
+    r = {**row("REF_X", ["AB-001"]), "non_null": 5000, "distinct": 4000, "len_max": 15, "n_number": 2000}
+    shapes = lambda *s: json.dumps([[x, n] for x, n in s])
+    got = decide({**r, "shapes": shapes(("AAAA-999999999", 2500), ("999999999", 2000), ("A-A 99999999", 300))})
+    assert got[0] == "id" and got[2] == "review" and "prefix" in got[4]
+    assert decide({**r, "shapes": shapes(("A99.9", 3000), ("A99999", 2000))})[0] == ""          # diagnosis and procedure codes
+    assert decide({**r, "distinct": 300, "shapes": shapes(("AAAA-999999999", 5000))})[0] == ""   # few values: not one per person

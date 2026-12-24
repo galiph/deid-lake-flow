@@ -28,9 +28,11 @@ RULES = [
     ("phone", {"PHONE"}, None),
     ("organization", {"ORGANIZATION"}, None),
     ("id", {"KEY", "SK", "NBR", "NUM", "NUMBER"}, None),    # last: ..._NBR_LOCATION is a location, not a number
+    ("id", {"IDENTIFIER"}, None),    # not IDENTIFIER_TYPE, see NOT_THE_ID
 ]
 
 
+NOT_THE_ID = {"TYPE", "CODE", "CD", "CDE", "STATUS", "CATEGORY", "CLASS", "NAME", "DESC", "DESCRIPTION", "FLAG", "IND", "SYSTEM", "SOURCE"}    # with IDENTIFIER: about the identifier
 CODE_PARTS = {"CD", "CODE", "CDE"}    # with a "masked" name: the code of the place or group, see name_rule
 # A LOCATION or SITE can be a place on the body. Words that name one, and words that show a
 # place of care after all ("Heart Center", "Hand Clinic"): see classify.decide
@@ -68,6 +70,8 @@ def name_rule(column):
     parts, pairs = set(order), {frozenset(p) for p in zip(order, order[1:])}
     for entity, any_of, also in RULES:
         hit = parts & any_of
+        if hit == {"IDENTIFIER"} and parts & NOT_THE_ID:
+            continue
         if also:    # LAST_NAME or NAME_LAST, not LAST_..._NAME where LAST means "most recent"
             hit = {h for h in hit if frozenset((h, also)) in pairs}
         if hit:

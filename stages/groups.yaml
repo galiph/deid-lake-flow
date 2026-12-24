@@ -14,7 +14,7 @@ groups:
 
 # The order the Run page lists the steps in, one under the other: the order to run them. A stage not named here comes
 # after these, in category order.
-flow: [survey, discover, profile, relations, classify, build_map, check, deid, verify, run_table]
+flow: [survey, discover, profile, relations, classify, llm, build_map, check, deid, verify, run_table]
 
 # What each step reads from the steps before it: on the Pipelines page a step is "stale" when one of these ran again
 # after it.
@@ -23,6 +23,7 @@ needs:
   profile: [discover]
   relations: [discover, profile]
   classify: [profile]
+  llm: [classify]
   build_map: [classify]
   check: [build_map, profile]
   deid: [build_map, check]

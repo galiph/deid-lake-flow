@@ -29,7 +29,7 @@ import pyarrow.parquet as pq
 
 from discover import WORK_DIR, selector
 import masking
-from rules import comment_hint, is_body_site, is_unit_name, name_rule
+from rules import PERSON_WORDS, comment_hint, is_body_site, is_unit_name, name_rule
 
 MIN_SHARE = 0.95       # share of the non-null values that must match a pattern
 MIN_VALUES = 20        # fewer non-null values than this: the statistics are not trusted
@@ -183,6 +183,12 @@ PHONE_WORDS = {"PHONE", "FAX", "TEL", "TELEPHONE", "MOBILE"}
 SSN_WORDS = {"SSN", "SOCIAL"}
 ZIP_WORDS = {"ZIP", "POSTAL", "ZIPCODE", "POSTCODE"}
 MIXED = 0.5            # this share or more of one strong kind (but under MIN_SHARE): a person looks
+
+
+# a record number with a short prefix (the site or the system it comes from): AB-001234567, AAAA 0123456, 001234567.
+# Six digits or more: a diagnosis or a procedure code has fewer
+PREFIXED = re.compile(r"([Aa]{1,8}([-_ /.][Aa]{1,8})?[-_ /.#:]{0,2})?9{6,}")
+PREFIXED_SHARE = 0.8    # of the values (the profile keeps the most common shapes only, so not all of them)
 
 
 def shape_share(r, pattern):
@@ -396,6 +402,8 @@ def decide(r, comment="", tail=None, longest=None):
         if distinct > HIGH_CARD:
             return "", 0.4, "review", "value", f"numbers with {distinct:,} distinct values: identifier or measure?"
         return "", 0.8, "auto", "value", f"numbers with {distinct:,} distinct values"
+    if dtype == "TEXT" and distinct > HIGH_CARD and shape_share(r, PREFIXED) >= PREFIXED_SHARE:
+        return "id", 0.5, "review", "value", f"{shape_share(r, PREFIXED):.0%} of the values are long numbers, some with a short prefix: looks like an identifier"
     if _person_share(r) >= 0.5:
         return "name", 0.6, "review", "value", f"{_person_share(r):.0%} of the common values are written like 'Last, First'"
     kind, hinted, word = comment_hint(comment)
@@ -557,8 +565,9 @@ def by_relation(decision, ev):
 
 
 # PHI Guard (deidlake/understand/phiguard.py): "is there PHI in this text", asked for every value the profile saw of the
-# text columns in review. A hint for the person, nothing more: it was made for notes and suspects many short codes and
-# names of procedures too, so it proposes no entity and clears no column. The counts go into the reason, and the values
+# text columns in review. It was made for notes and suspects many short codes and names of procedures too, so what it
+# suspects proves nothing and proposes no entity. What it does not suspect says more (columns known to hold names always had
+# 20% or more of their values suspected): see _no_names. The counts go into the reason, and the values
 # it suspects are kept (work/guard, one file per table, like the tail) so that the review page can mark them. Rare values
 # (in at most RARE rows) are counted apart: a false alarm often repeats in many rows, but so does the name of a staff
 # member or of a patient with many rows. The same question on some columns that are already decided (names, codes) shows
@@ -588,6 +597,20 @@ def guard_counts(counts, labels):
 GUARD_BANDS = ("50% or more", "20-50%", "under 20%", "0%")
 
 
+NO_NAMES_MIN = 5       # values a column must show at least before "nothing suspected" counts
+NO_NAMES_SEEN = 0.9    # ... and the share of its distinct values that were seen
+
+
+def _no_names(r, c):
+    """Is it "none" because PHI Guard suspects nothing? Only for a column of few distinct values, (nearly) all of them seen,
+    that waits because they might be names; never for long texts (a sample proves nothing there), nor when the name says a
+    person (PHYSICIAN, USER, ...) or the same name has another entity in other tables."""
+    return (r["source"] == "value" and not r["proposed"] and r["distinct"] and r["distinct"] <= LOW_CARD
+            and not c["phi"] and not c["unsure"] and c["n"] >= max(NO_NAMES_MIN, NO_NAMES_SEEN * r["distinct"])
+            and not {w.lower().rstrip("s") for w in r["column"].split("_")} & {w.rstrip("s") for w in PERSON_WORDS}
+            and "; other tables" not in r["reason"])
+
+
 def _band(c):
     share = c["phi"] / c["n"]
     return GUARD_BANDS[0 if share >= 0.5 else 1 if share >= 0.2 else 2 if share else 3]
@@ -610,7 +633,8 @@ def _write_guard(work_dir, chosen, suspects):
 
 
 def _guard(rows, counts_of, text_check):
-    """Ask PHI Guard about the text columns in review; adds the counts to their reasons, prints counts only.
+    """Ask PHI Guard about the text columns in review; adds the counts to their reasons, decides the ones of
+    _no_names, prints counts only.
     Returns [(row, [values it suspects])]."""
     seen = lambda r: counts_of.get((r["database"], r["schema"], r["table"], r["column"])) or {}
     text = [r for r in rows if r["data_type"] == "TEXT" and r["evidence"] == "values" and seen(r)]
@@ -623,7 +647,7 @@ def _guard(rows, counts_of, text_check):
     labels = text_check(sorted({v for r in asked + controls["names"] + controls["codes"] for v in seen(r)}))
     if not labels:
         return []
-    bands, every, suspects = defaultdict(Counter), [], []
+    bands, every, suspects, cleared = defaultdict(Counter), [], [], 0
     in_order = lambda c: {b: c[b] for b in GUARD_BANDS if c[b]}
 
     def total(counts):
@@ -639,10 +663,14 @@ def _guard(rows, counts_of, text_check):
         suspects.append((r, [v for v in seen(r) if labels.get(v) == "PHI_PRESENT"]))
         r["reason"] += (f"; PHI Guard suspects {c['phi']} of {c['n']} values, {c['rare_phi']} of {c['rare']} rare ones"
                         + (f", {c['unsure']} not decided" if c["unsure"] else ""))
+        if _no_names(r, c):
+            r.update(status="auto", confidence=0.7, source="PHI Guard")
+            cleared += 1
     print(f"PHI Guard: {len(every)} text columns in review: {total(every)} (rare: in at most {RARE} rows)")
     print("  columns, by the share of their values it suspects:", in_order(sum(bands.values(), Counter())))
     for why, c in sorted(bands.items(), key=lambda kv: -sum(kv[1].values()))[:6]:
         print(f"    {why}: {in_order(c)}")
+    print(f"  nothing suspected in a column of few values, all seen: {cleared} columns -> none, automatic")
     for kind, rs in controls.items():
         counts = [c for c in (guard_counts(seen(r), labels) for r in rs) if c["n"]]
         print(f"  to compare, {len(counts)} columns already decided as {kind}: {total(counts)}; {in_order(Counter(map(_band, counts)))}")

@@ -1,0 +1,14 @@
+label: Ask the language model (optional)
+icon: "✦"
+order: 15
+spark: true
+fields:
+  - {key: scope, label: "tables (none ticked = the whole scope)", type: scope, default: ""}
+  - {key: limit, label: "ask at most this many columns (empty = all; try 5 first)", type: int, default: ""}
+  - {key: restart, label: ask again the columns it answered before, type: bool, default: false}
+blurb: >
+  Optional, after Classify: a medical language model on this machine (John Snow Labs, about 14 GB, downloaded on the first
+  run) reads the name, the description and some values of every column that still waits for a decision, and suggests an
+  entity with a reason. The Review page shows it next to the proposal; it decides nothing. About 10 seconds a column, one
+  after the other; it saves after each one, so a stopped run goes on where it was. Columns with no rows in this copy are not
+  asked. No data leaves the machine.

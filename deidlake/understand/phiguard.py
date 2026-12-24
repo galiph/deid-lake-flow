@@ -27,15 +27,31 @@ def plain(value):
     return "" if v.lstrip().startswith("{\\rtf") else " ".join(_TAG.sub(" ", v).split())
 
 
+def session(cfg):
+    """the Spark session of the models that run on this machine; they are kept in <app home>/models"""
+    import lake
+    sp = cfg.get("spark") or {}
+    conf = {**(sp.get("params") or {}), "spark.jsl.settings.pretrained.cache_folder": str(Path(cfg["_home"]) / "models")}
+    conf.setdefault("spark.ma" "ster", f"local[{min(CORES, os.cpu_count() or 1)}]")
+    spark = lake.start_spark(cfg["license"], memory=sp.get("driver_memory") or None, **conf)
+    spark.sparkContext.setLogLevel("OFF")                        # a warning of a task could quote a value
+    return spark
+
+
+def missing(cfg):
+    """why the models cannot run here, or an empty text"""
+    gone = [m for m in ("pyspark", "sparknlp", "sparknlp_jsl") if importlib.util.find_spec(m) is None]
+    if gone:
+        return f"{', '.join(gone)} not installed (Config page, Spark NLP for Healthcare)"
+    return "" if Path(cfg["license"]).exists() else "no licence (Config page)"
+
+
 def checker(cfg):
     """(function, "") or (None, why not)"""
     if not C.phi_guard(cfg):
         return None, "switched off (Config page, Classify)"
-    missing = [m for m in ("pyspark", "sparknlp", "sparknlp_jsl") if importlib.util.find_spec(m) is None]
-    if missing:
-        return None, f"skipped, {', '.join(missing)} not installed (Config page, Spark NLP for Healthcare)"
-    if not Path(cfg["license"]).exists():
-        return None, "skipped, no licence (Config page)"
+    if missing(cfg):
+        return None, "skipped, " + missing(cfg)
     return (lambda values: _label(cfg, values)), ""
 
 
@@ -46,12 +62,7 @@ def _label(cfg, values):
     if not ask:
         return {}
     try:
-        import lake
-        sp = cfg.get("spark") or {}
-        conf = {**(sp.get("params") or {}), "spark.jsl.settings.pretrained.cache_folder": str(Path(cfg["_home"]) / "models")}
-        conf.setdefault("spark.ma" "ster", f"local[{min(CORES, os.cpu_count() or 1)}]")
-        spark = lake.start_spark(cfg["license"], memory=sp.get("driver_memory") or None, **conf)
-        spark.sparkContext.setLogLevel("OFF")                    # a warning of a task could quote a value
+        spark = session(cfg)
         from pyspark.ml import Pipeline
         from sparknlp.base import DocumentAssembler
         try:

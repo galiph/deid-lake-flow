@@ -1,4 +1,4 @@
-"""PHI Guard in Classify: counts into the reason, the suspected values kept for the review page, no proposal and no decision."""
+"""PHI Guard in Classify: counts into the reason, the suspected values kept for the review page; a suspect decides nothing."""
 import sys
 from pathlib import Path
 
@@ -11,7 +11,8 @@ NAMES = ["Anna Berg", "Maria Lopez", "John Smith", "Eva Stone", "Omar Reed"]
 
 def row(column, **kw):
     return {"database": "MY_DB", "schema": "MY_SCHEMA", "table": "MY_TABLE", "column": column, "data_type": "TEXT", "evidence": "values",
-            "proposed": "", "status": "review", "source": "value", "reason": "only 5 distinct values", **kw}
+            "proposed": "", "status": "review", "source": "value", "reason": "only 5 distinct values",
+            "distinct": 5, **kw}
 
 
 def fake(values):
@@ -92,3 +93,15 @@ def test_review_reads_the_counts_back():
     out = run([row("A", reason="x; other tables: none x2"), row("B")], {"A": {**dict.fromkeys(NAMES, 1), "Mild": 1, "Seen often": 70}, "B": ["?", "Mild"]})
     assert review.guard_of(out["A"]) == [6, 7, 5, 6] and review.guard_of(out["B"]) == [0, 2, 0, 2]
     assert review.guard_of(row("C")) is None
+
+
+def test_few_values_without_a_suspect_become_none():
+    words = ["Left Arm", "Right Arm", "Left Leg", "Right Leg", "Mild"]
+    base = dict(distinct=5)
+    out = run([row("BODY_AREA", **base), row("PHYSICIAN_PICK", **base), row("USERS_X", **base), row("FEW", distinct=3), row("PARTLY", distinct=9),
+               row("LONG", **base, source="unknown"), row("OTHERS", **base, reason="x; other tables: id x1"), row("UNSURE", distinct=6),
+               row("ONE_NAME", distinct=6)],
+              {**dict.fromkeys(["BODY_AREA", "PHYSICIAN_PICK", "USERS_X", "PARTLY", "LONG", "OTHERS"], words), "FEW": words[:3],
+               "UNSURE": words + ["?"], "ONE_NAME": words + [NAMES[0]]})
+    assert {c for c, r in out.items() if r["status"] == "auto"} == {"BODY_AREA"}
+    assert (out["BODY_AREA"]["proposed"], out["BODY_AREA"]["source"]) == ("", "PHI Guard")
