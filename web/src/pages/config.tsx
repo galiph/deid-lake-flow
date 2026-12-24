@@ -186,6 +186,9 @@ function ClassifySettings() {
   const parts = add.toUpperCase().split(/[\s,;]+/).filter(Boolean);
   const bad = parts.filter((w) => !/^[A-Z0-9]+$/.test(w));
   const addWords = () => { if (!bad.length) { setWords([...words, ...parts.filter((w) => !words.includes(w))]); setAdd(""); } };
+  const guard = cfg?.classify?.phi_guard ?? true;
+  const saveGuard = (on: boolean) => api.setClassify({ phi_guard: on }).then(() => { toast(`PHI Guard ${on ? "on" : "off"} in Classify`, "ok"); reloadCfg(); })
+    .catch((e) => toast(e.message, "err"));
   const save = (w: string[]) => api.setClassify({ code_words: w }).then(() => { toast(`Classify: ${w.length} code words`, "ok"); reloadCfg(); })
     .catch((e) => toast(e.message, "err"));
   return (
@@ -203,6 +206,9 @@ function ClassifySettings() {
         {defaults.join(",") !== cur.join(",") && <button className="btn small" onClick={() => setWords(defaults)}>Back to the defaults</button>}
       </div>
       {bad.length > 0 && <div className="warn small">Letters and digits only, one word each: {bad.join(", ")}</div>}
+      <label className="check"><input type="checkbox" checked={guard} onChange={(e) => saveGuard(e.target.checked)} /> ask PHI Guard about the text columns in review</label>
+      <p className="muted small">A small model on this machine says whether each value the profile saw holds PHI; the counts go into the
+        column's reason and the log. The rare values count: a text many rows share names no patient. A hint: the column stays in review. Skipped when Spark NLP for Healthcare is not installed.</p>
     </Panel>
   );
 }

@@ -12,7 +12,11 @@ print(f"relations: what {len(rel)} columns point to (or are pointed to by)" if r
 if colevidence.SUMMARY:
     print(colevidence.SUMMARY)
 from deidlake import config as C  # noqa: E402
+from deidlake.understand import phiguard  # noqa: E402
 
-rows = classify.classify(schemas=scope_of(cfg, P), relation_evidence=rel, code_words=C.code_words(cfg))
+check, why_not = phiguard.checker(cfg)
+if why_not:
+    print(f"PHI Guard: {why_not}")
+rows = classify.classify(schemas=scope_of(cfg, P), relation_evidence=rel, code_words=C.code_words(cfg), text_check=check)
 review.export()
 say("classify")(f"{len(rows)} columns, {sum(r['status'] == 'review' for r in rows)} to review")

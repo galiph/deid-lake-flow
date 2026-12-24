@@ -32,6 +32,7 @@ understand: {}
 # Config page (one word each, letters and digits).
 classify:
   code_words: [CD, CODE, TYPE, STATUS, FLAG, IND, CATEGORY, CLASS, LEVEL, UNIT, MODE]
+  phi_guard: true               # ask PHI Guard (on this machine; needs Spark NLP for Healthcare) about the text columns in review
 
 # Profile: a table with more rows than sample_rows is profiled on a sample of about that many rows (the counts are then
 # estimates); 0 = never sample (every row counted, slower on big tables). The head (most frequent values) is always

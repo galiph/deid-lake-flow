@@ -270,14 +270,22 @@ def code_words(cfg: dict) -> list[str]:
     return [str(x).strip().upper() for x in w if str(x).strip()] if isinstance(w, list) else list(CODE_WORDS)
 
 
+def phi_guard(cfg: dict) -> bool:
+    """config.yaml classify.phi_guard: Classify asks PHI Guard about the text columns in review (on unless false)"""
+    return (cfg.get("classify") or {}).get("phi_guard", True) is not False
+
+
 def set_classify(path: str | Path, values: dict) -> None:
-    """config.yaml's classify: block (code_words), the rest of the text kept; config.yaml.bak keeps the old file"""
+    """config.yaml's classify: block (code_words, phi_guard), the rest of the text kept; config.yaml.bak keeps the old file"""
     import re
     p = Path(path)
     text = p.read_text() if p.exists() else ""
     c = (yaml.safe_load(text) or {}).get("classify") or {}
     c = dict(c) if isinstance(c, dict) else {}
     for k, v in (values or {}).items():
+        if k == "phi_guard":
+            c[k] = bool(v)
+            continue
         if k != "code_words":
             raise ValueError(f"classify: no setting {k!r}")
         words = [str(x).strip().upper() for x in (v or [])]

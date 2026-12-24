@@ -552,6 +552,92 @@ def by_relation(decision, ev):
     return "id", 0.5, "review", "relation", why + (": a staff column?" if kind == "staff" else ": whose identifier?")
 
 
+# PHI Guard (deidlake/understand/phiguard.py): "is there PHI in this text", asked for every value the profile saw of the
+# text columns in review. It names no kind of PHI and was made for notes. On short catalog texts it raises false alarms
+# (names of procedures and items), and those repeat in many rows; PHI of a person is rare. So what counts is the rare
+# values: the ones seen at most RARE times. Names of staff can repeat too, so "no rare PHI" clears nothing by itself: the
+# counts go into the reason, the column stays in review, and a column without a proposal gets one when at least GUARD_MIN
+# rare values were read and GUARD_SHARE of them hold PHI. The same question on some columns that are already decided
+# (names, codes) shows how far its answers can be trusted on this data.
+GUARD_SOURCES = ("value", "unknown", "comment")
+RARE = 2
+GUARD_MIN = 5
+GUARD_SHARE = 0.5
+GUARD_CONTROLS = 40    # decided columns of each kind that are asked too
+
+
+def _value_counts(r, tail=None, longest=None):
+    """{value: rows it was seen in} of the values _values() gives"""
+    out = {}
+    for v, n in [x[:2] for x in json.loads(r.get("top") or "[]") + (tail or []) + (longest or [])]:
+        if v is not None and str(v).strip():
+            out[str(v).strip()] = max(int(n or 0), out.get(str(v).strip(), 0))
+    return out
+
+
+def guard_counts(counts, labels):
+    """{"n", "phi", "unsure", "rare", "rare_phi"} of one column: values labelled, with PHI, not decided; the same for rare ones"""
+    got = [(labels[v], n <= RARE) for v, n in counts.items() if v in labels]
+    return {"n": len(got), "phi": sum(x == "PHI_PRESENT" for x, _ in got),
+            "unsure": sum(x not in ("PHI_PRESENT", "NO_PHI_PRESENT") for x, _ in got),
+            "rare": sum(rare for _, rare in got), "rare_phi": sum(rare and x == "PHI_PRESENT" for x, rare in got)}
+
+
+def _guard_entity(phi_values):
+    """the entity to propose for values with PHI: long texts, names, or (PHI of an unknown kind) masked"""
+    if sum(len(v) for v in phi_values) / len(phi_values) >= FREE_TEXT_LEN:
+        return "free_text"
+    return "name" if len(name_like(phi_values)) >= len(phi_values) / 2 else "masked"
+
+
+GUARD_BANDS = ("no rare values", "0%", "under 20%", "20-50%", "50% or more")
+
+
+def _band(c):
+    share = c["rare_phi"] / c["rare"] if c["rare"] else None
+    return GUARD_BANDS[0 if share is None else 1 if not share else 2 if share < 0.2 else 3 if share < 0.5 else 4]
+
+
+def _guard(rows, counts_of, text_check):
+    """Ask PHI Guard about the text columns in review; changes the rows in place and prints counts only."""
+    seen = lambda r: counts_of.get((r["database"], r["schema"], r["table"], r["column"])) or {}
+    text = [r for r in rows if r["data_type"] == "TEXT" and r["evidence"] == "values" and seen(r)]
+    asked = [r for r in text if r["status"] == "review" and r["source"] in GUARD_SOURCES]
+    auto = [r for r in text if r["status"] == "auto"]
+    controls = {"names": [r for r in auto if r["proposed"] in PERSON][:GUARD_CONTROLS],
+                "codes": [r for r in auto if not r["proposed"] and r["source"] in ("value", "name+value")][:GUARD_CONTROLS]}
+    if not asked:
+        return
+    labels = text_check(sorted({v for r in asked + controls["names"] + controls["codes"] for v in seen(r)}))
+    if not labels:
+        return
+    bands = defaultdict(Counter)
+    in_order = lambda c: {b: c[b] for b in GUARD_BANDS if c[b]}
+
+    def total(counts):
+        s = {k: sum(c[k] for c in counts) for k in ("n", "phi", "rare", "rare_phi")}
+        return f"PHI in {s['phi']:,} of {s['n']:,} values, {s['rare_phi']:,} of the {s['rare']:,} rare ones"
+
+    every = []
+    for r in asked:
+        c = guard_counts(seen(r), labels)
+        if not c["n"]:
+            continue
+        every.append(c)
+        bands[_pattern(r["reason"])][_band(c)] += 1
+        if not r["proposed"] and c["rare"] >= GUARD_MIN and c["rare_phi"] >= GUARD_SHARE * c["rare"]:
+            r["proposed"] = _guard_entity([v for v, n in seen(r).items() if n <= RARE and labels.get(v) == "PHI_PRESENT"])
+        r["reason"] += (f"; PHI Guard: PHI in {c['rare_phi']} of {c['rare']} rare values, {c['phi']} of all {c['n']} seen"
+                        + (f", {c['unsure']} not decided" if c["unsure"] else ""))
+    print(f"PHI Guard: {len(every)} text columns in review: {total(every)} (rare: in at most {RARE} rows; a text many rows share names no patient)")
+    print("  columns, by the share of their rare values with PHI:", in_order(sum(bands.values(), Counter())))
+    for why, c in sorted(bands.items(), key=lambda kv: -sum(kv[1].values()))[:6]:
+        print(f"    {why}: {in_order(c)}")
+    for kind, rs in controls.items():
+        counts = [c for c in (guard_counts(seen(r), labels) for r in rs) if c["n"]]
+        print(f"  to compare, {len(counts)} columns already decided as {kind}: {total(counts)}; {in_order(Counter(map(_band, counts)))}")
+
+
 def _pattern(reason):
     """a reason without its numbers, quoted values and column names: the kind of reason"""
     p = re.sub(r"'[^']*'", "'…'", reason or "")
@@ -575,12 +661,13 @@ def _relation_counts(rows, evidence):
     return {k: dict(v.most_common(4)) for k, v in sorted(out.items(), key=lambda kv: -sum(kv[1].values()))}
 
 
-def classify(work_dir=WORK_DIR, databases=None, schemas=None, relation_evidence=None, code_words=None):
+def classify(work_dir=WORK_DIR, databases=None, schemas=None, relation_evidence=None, code_words=None, text_check=None):
     """
     Classify every profiled column that matches the filters and write the review file.
     schemas is a list of schema names or {schema: [tables]}, as in discover().
     relation_evidence: {(database, schema, table, column): {"kind", "why"}} from deidlake/understand/colevidence.py.
     code_words: the words of a column name that say it holds codes (config.yaml classify.code_words), else CODE_WORDS.
+    text_check: values -> {value: label}, PHI Guard (deidlake/understand/phiguard.py); None = not asked.
     Returns the rows (list of dicts). Prints counts only, no names and no values.
     """
     global LEARNED, CODE_WORDS
@@ -604,12 +691,14 @@ def classify(work_dir=WORK_DIR, databases=None, schemas=None, relation_evidence=
             profiled.append(r)
     # this copy's own stand-ins, from every profile in scope: a value that fills PHI-named columns in several tables
     LEARNED = masking.learn([r for r in profiled if r.get("non_null") is not None], lambda c: name_rule(c)[0])
-    tails, longs = {}, {}
+    tails, longs, counts_of = {}, {}, {}
     for r in profiled:
         key = (r["database"], r["schema"], r["table"])
         if key not in tails:
             tails[key], longs[key] = _read_tail(work_dir, r), _read_tail(work_dir, r, "longest")
         tail = tails[key].get(r["column"])
+        if text_check and r["data_type"] == "TEXT":
+            counts_of[key + (r["column"],)] = _value_counts(r, tail, longs[key].get(r["column"]))
         comment = comments.get(key + (r["column"],), "")
         first = decide(r, comment, tail, longs[key].get(r["column"]))
         proposed, conf, status, source, reason = by_relation(first, (relation_evidence or {}).get(key + (r["column"],)))
@@ -621,6 +710,8 @@ def classify(work_dir=WORK_DIR, databases=None, schemas=None, relation_evidence=
     _few_values(rows)
     _consistency(rows)
     rows += _empty_tables(work_dir, rows, comments, databases, keep)    # after the consistency check: they have no values to compare
+    if text_check:    # last: its proposals are hints for the person, they do not send other tables' columns to review
+        _guard(rows, counts_of, text_check)
 
     out = os.path.join(work_dir, "mapping")
     os.makedirs(out, exist_ok=True)

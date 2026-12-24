@@ -9,8 +9,8 @@ A web app for de-identifying the tables of a clinical data warehouse into a Parq
 1. **Discover** the databases, schemas, tables and columns (metadata only).
 2. **Profile** every column inside the database: counts, lengths, value shapes, detector hits, the most frequent
    values. Only aggregates come back; no table is downloaded.
-3. **Classify**: a proposed deid entity per column (name rules, value evidence, consistency across tables; no language
-   model). Clear columns are automatic, the rest go to review.
+3. **Classify**: a proposed deid entity per column (name rules, value evidence, consistency across tables; PHI Guard, a small
+   model on this machine, gives a hint on the text columns in review). Clear columns are automatic, the rest go to review.
 4. **Review** in the browser: decide each column name (it holds in every table, or only in a chosen table or schema),
    look at its most and least frequent values, approve.
 5. **Build map**: one deid map per schema from the decisions and approvals.
